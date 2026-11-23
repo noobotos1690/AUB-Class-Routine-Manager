@@ -1,0 +1,6 @@
+# Runtime
+-r requirements.txt
+
+# Development / QA only
+pymupdf>=1.24
+ruff>=0.6

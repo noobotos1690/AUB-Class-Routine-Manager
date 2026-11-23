@@ -1,0 +1,291 @@
+"""CSV persistence layer.
+
+Each table is loaded into memory once, mutated by the service layer and written
+back atomically (temp file + ``os.replace``) so a crash can never leave a
+half-written CSV behind. Files stay plain UTF-8 CSV so they can be inspected or
+edited in Excel.
+"""
+
+from __future__ import annotations
+
+import csv
+import os
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable, Generic, Iterable, TypeVar
+
+from . import config
+from .models import ClassTest, Course, Room, Session, Teacher
+from .seed import build_seed
+
+T = TypeVar("T")
+
+
+class StorageError(RuntimeError):
+    """Raised when a CSV file cannot be read or written."""
+
+
+@dataclass(frozen=True)
+class DataIssue:
+    """A recoverable problem found while reading a CSV file."""
+
+    source: str
+    line: int
+    message: str
+
+    def __str__(self) -> str:  # pragma: no cover - display helper
+        return f"{self.source} (line {self.line}): {self.message}"
+
+
+class CsvTable(Generic[T]):
+    """A typed view over one CSV file."""
+
+    def __init__(
+        self,
+        path: Path,
+        fields: tuple[str, ...],
+        factory: Callable[[dict[str, str]], T],
+        key: Callable[[T], str],
+        name: str = "",
+    ) -> None:
+        self.path = path
+        self.name = name or path.stem
+        self.fields = fields
+        self._factory = factory
+        self._key = key
+        self.items: list[T] = []
+        self.issues: list[DataIssue] = []
+
+    # ------------------------------------------------------------------ read
+    def read(self) -> list[T]:
+        self.issues = []
+        if not self.path.exists():
+            self.items = []
+            return self.items
+
+        text_rows, encoding = _read_text_rows(self.path)
+        if not text_rows:
+            self.items = []
+            return self.items
+
+        header = [cell.strip() for cell in text_rows[0]]
+        missing = [name for name in self.fields if name not in header]
+        if missing:
+            self.issues.append(
+                DataIssue(self.path.name, 1, f"missing column(s): {', '.join(missing)}")
+            )
+        seen: dict[str, T] = {}
+        for line_no, raw in enumerate(text_rows[1:], start=2):
+            row = {name: (raw[i] if i < len(raw) else "") for i, name in enumerate(header)}
+            if not any((value or "").strip() for value in row.values()):
+                continue
+            try:
+                item = self._factory({k: (v or "") for k, v in row.items() if k})
+            except Exception as exc:  # noqa: BLE001 - surface bad rows, keep going
+                self.issues.append(DataIssue(self.path.name, line_no, f"skipped row ({exc})"))
+                continue
+            key = self._key(item)
+            if not key:
+                self.issues.append(DataIssue(self.path.name, line_no, "skipped row (empty id)"))
+                continue
+            if key in seen:
+                self.issues.append(
+                    DataIssue(self.path.name, line_no, f"duplicate id '{key}' ignored")
+                )
+                continue
+            seen[key] = item
+        self.items = list(seen.values())
+        if encoding not in ("utf-8", "utf-8-sig") and self.items:
+            self.issues.append(
+                DataIssue(self.path.name, 0, f"read as {encoding}; re-saved as UTF-8")
+            )
+        return self.items
+
+    # ----------------------------------------------------------------- write
+    def write(self, items: Iterable[T] | None = None) -> None:
+        if items is not None:
+            self.items = list(items)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path = self.path.with_name(self.path.name + ".tmp")
+        try:
+            with tmp_path.open("w", encoding="utf-8", newline="") as handle:
+                writer = csv.DictWriter(handle, fieldnames=self.fields, extrasaction="ignore")
+                writer.writeheader()
+                for item in self.items:
+                    writer.writerow(_as_row(item, self.fields))
+            os.replace(tmp_path, self.path)
+        except OSError as exc:
+            if tmp_path.exists():
+                try:
+                    tmp_path.unlink()
+                except OSError:  # pragma: no cover - best effort
+                    pass
+            raise StorageError(
+                f"Could not save {self.path.name}. Close the file if it is open in Excel."
+            ) from exc
+
+    # ------------------------------------------------------------------ CRUD
+    def make(self, row: dict[str, str]) -> T:
+        """Build an item from a raw row (used by seeding)."""
+        return self._factory(row)
+
+    def all(self) -> list[T]:
+        return list(self.items)
+
+    def get(self, key: str) -> T | None:
+        for item in self.items:
+            if self._key(item) == key:
+                return item
+        return None
+
+    def upsert(self, item: T) -> None:
+        key = self._key(item)
+        for index, existing in enumerate(self.items):
+            if self._key(existing) == key:
+                self.items[index] = item
+                return
+        self.items.append(item)
+
+    def delete(self, key: str) -> bool:
+        for index, item in enumerate(self.items):
+            if self._key(item) == key:
+                del self.items[index]
+                return True
+        return False
+
+
+def _as_row(item: object, fields: tuple[str, ...]) -> dict[str, str]:
+    from .models import to_row
+
+    row = to_row(item)
+    return {name: row.get(name, "") for name in fields}
+
+
+def _read_text_rows(path: Path) -> tuple[list[list[str]], str]:
+    """Read a CSV defensively, tolerating BOMs and legacy Windows encodings."""
+    for encoding in ("utf-8-sig", "cp1252", "latin-1"):
+        try:
+            with path.open("r", encoding=encoding, newline="") as handle:
+                return [row for row in csv.reader(handle)], encoding
+        except UnicodeDecodeError:
+            continue
+        except OSError as exc:
+            raise StorageError(f"Could not read {path.name}: {exc}") from exc
+    raise StorageError(f"Could not decode {path.name}; expected UTF-8 or Windows-1252 text.")
+
+
+class DataStore:
+    """Owns every CSV table plus first-run seeding."""
+
+    def __init__(self, data_dir: Path | None = None) -> None:
+        self.data_dir = Path(data_dir) if data_dir else config.data_dir()
+        self.data_dir.mkdir(parents=True, exist_ok=True)
+
+        self.teachers = CsvTable[Teacher](
+            self.data_dir / config.CSV_FILES["teachers"],
+            ("teacher_id", "name", "designation", "email", "phone", "department"),
+            lambda row: Teacher(**{k: row.get(k, "") for k in (
+                "teacher_id", "name", "designation", "email", "phone", "department")}),
+            lambda item: item.teacher_id,
+            name="teachers",
+        )
+        self.rooms = CsvTable[Room](
+            self.data_dir / config.CSV_FILES["rooms"],
+            ("room_id", "room_code", "room_type", "capacity", "building", "floor", "status"),
+            lambda row: Room(
+                room_id=row.get("room_id", ""),
+                room_code=row.get("room_code", ""),
+                room_type=row.get("room_type", "") or "Classroom",
+                capacity=int(float(row.get("capacity") or 0)),
+                building=row.get("building", ""),
+                floor=row.get("floor", ""),
+                status=row.get("status", "") or "Active",
+            ),
+            lambda item: item.room_id,
+            name="rooms",
+        )
+        self.courses = CsvTable[Course](
+            self.data_dir / config.CSV_FILES["courses"],
+            ("course_code", "title", "credit", "semester", "department"),
+            lambda row: Course(
+                course_code=row.get("course_code", ""),
+                title=row.get("title", ""),
+                credit=float(row.get("credit") or 0),
+                semester=row.get("semester", ""),
+                department=row.get("department", "") or "CSE",
+            ),
+            lambda item: item.course_code,
+            name="courses",
+        )
+        self.sessions = CsvTable[Session](
+            self.data_dir / config.CSV_FILES["sessions"],
+            ("session_id", "course_code", "teacher_id", "room_id", "day",
+             "start_time", "end_time", "section", "semester"),
+            lambda row: Session(**{k: row.get(k, "") for k in (
+                "session_id", "course_code", "teacher_id", "room_id", "day",
+                "start_time", "end_time", "section", "semester")}),
+            lambda item: item.session_id,
+            name="sessions",
+        )
+        self.tests = CsvTable[ClassTest](
+            self.data_dir / config.CSV_FILES["tests"],
+            ("test_id", "course_code", "teacher_id", "room_id", "date",
+             "start_time", "end_time", "test_type", "section", "semester", "notes"),
+            lambda row: ClassTest(**{k: row.get(k, "") for k in (
+                "test_id", "course_code", "teacher_id", "room_id", "date",
+                "start_time", "end_time", "test_type", "section", "semester", "notes")}),
+            lambda item: item.test_id,
+            name="tests",
+        )
+
+        self.issues: list[DataIssue] = []
+        self.seeded = False
+
+    # ----------------------------------------------------------------- setup
+    @property
+    def tables(self) -> tuple[CsvTable, ...]:
+        return (self.teachers, self.rooms, self.courses, self.sessions, self.tests)
+
+    def load(self) -> list[DataIssue]:
+        """Seed on a truly fresh install, then read every table from disk."""
+        if not any(table.path.exists() for table in self.tables):
+            self._apply_seed()
+        else:
+            for table in self.tables:
+                if not table.path.exists():
+                    table.write([])
+
+        self.issues = []
+        for table in self.tables:
+            table.read()
+            self.issues.extend(table.issues)
+        return self.issues
+
+    def _apply_seed(self) -> None:
+        seed = build_seed()
+        for name, table in (
+            ("teachers", self.teachers),
+            ("rooms", self.rooms),
+            ("courses", self.courses),
+            ("sessions", self.sessions),
+            ("tests", self.tests),
+        ):
+            rows = seed[name]
+            items = [table.make(row) for row in rows]
+            table.write(items)
+        self.seeded = True
+
+    # ------------------------------------------------------------------ save
+    def save(self, table_name: str | None = None) -> None:
+        targets = (
+            self.tables
+            if table_name is None
+            else tuple(table for table in self.tables if table.name == table_name)
+        )
+        if table_name is not None and not targets:
+            raise StorageError(f"Unknown table '{table_name}'.")
+        for table in targets:
+            table.write()
+
+    def save_all(self) -> None:
+        self.save(None)

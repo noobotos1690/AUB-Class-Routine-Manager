@@ -1,0 +1,46 @@
+# Virtual environment
+.venv/
+venv/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# Test / screenshot artefacts
+_shots/
+.pytest_cache/
+.ruff_cache/
+
+# OS noise
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Installer build artefacts
+dist/
+build/
+installer_output/
+*.log
+
+# Dart / Flutter
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.packages
+*.iml
+android/.gradle/
+android/.kotlin/
+android/local.properties
+**/build/
+
+# Build artifacts and archives (rebuild with flutter build apk --release)
+*.apk
+*.zip
+
+# Local agent / tool state
+.freebuff/
+tools/.harness/
+
+# Generated PDF exports
+exports/*.pdf
