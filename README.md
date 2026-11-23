@@ -84,6 +84,29 @@ Delete the `data` folder to start from an empty database (headers are recreated 
 
 ---
 
+## Android app
+
+`routine_app/` is a standalone Flutter app for the same routine: no PC, no network, no account. It
+reimplements the rules below against on-device SQLite and seeds the same demo semester, so the phone
+works on its own instead of acting as a companion to the desktop app.
+
+```bash
+cd routine_app
+flutter pub get
+flutter build apk --release
+adb install -r build/app/outputs/flutter-apk/app-release.apk
+```
+
+The APK is written to `routine_app/build/app/outputs/flutter-apk/` (minSdk 24, Android 7.0). Data
+lives in `aub_routine.db` inside the app's private directory,
+`/data/data/bd.edu.aub.aub_routine/databases/`, and is never uploaded anywhere; **More → Reset to
+demo data** restores the seeded semester.
+
+See [`docs/ROUTINE_APP.md`](docs/ROUTINE_APP.md) for the schema, validation rules, screens and what
+has been verified on a device.
+
+---
+
 ## Project layout
 
 ```
