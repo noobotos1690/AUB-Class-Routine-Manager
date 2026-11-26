@@ -294,6 +294,9 @@ class FormModal(BaseModal):
     # ------------------------------------------------------------------- fields
     def _build_field(self, spec: dict) -> Widget:
         kind = spec.get("type", "text")
+        if kind == "checkbox":
+            widget = CheckField(label=spec.get("label", ""), value=bool(spec.get("value")))
+            return widget
         if kind == "select":
             widget = SelectField(
                 label=spec.get("label", ""),
@@ -375,6 +378,54 @@ class FormModal(BaseModal):
     def _danger(self, callback: Callable[[], None]) -> None:
         self.dismiss()
         callback()
+
+
+class CheckField(ButtonBehavior, BoxLayout):
+    """Simple labelled checkbox row for permission flags."""
+
+    value = BooleanProperty(False)
+    label = StringProperty("")
+
+    def __init__(self, *, label: str = "", value: bool = False, **kwargs) -> None:
+        kwargs.setdefault("size_hint_y", None)
+        kwargs.setdefault("height", dp(34))
+        kwargs.setdefault("spacing", dp(10))
+        kwargs.setdefault("padding", (dp(4), 0))
+        super().__init__(**kwargs)
+        self.label = label
+        self.value = value
+        box = BoxLayout(size_hint=(None, None), size=(dp(20), dp(20)))
+        with box.canvas.before:
+            self._box_color = Color(*hx(theme.SURFACE))
+            self._box_rect = RoundedRectangle(radius=[dp(5)])
+            self._box_line = Color(*hx(theme.BORDER_STRONG))
+            self._box_border = Line(width=dp(1.2))
+        box.bind(pos=lambda *_: self._sync_box(box), size=lambda *_: self._sync_box(box))
+        self._check = Icon(name="check", size_hint=(None, None), size=(dp(13), dp(13)),
+                           color=hx(theme.WHITE), stroke=3.0)
+        self._check.pos_hint = {"center_x": 0.5, "center_y": 0.5}
+        box.add_widget(self._check)
+        self.add_widget(box)
+        self.add_widget(text(label, size=theme.SIZE_SM, color=theme.TEXT))
+        self.bind(on_release=lambda *_: setattr(self, "value", not self.value),
+                  value=self._sync, pos=lambda *_: self._sync_box(box),
+                  size=lambda *_: self._sync_box(box))
+        self._sync()
+        self._sync_box(box)
+
+    def _sync_box(self, box: Widget) -> None:
+        radius = dp(5)
+        self._box_rect.pos = box.pos
+        self._box_rect.size = box.size
+        self._box_rect.radius = [radius]
+        self._box_border.rounded_rectangle = (
+            box.x, box.y, box.width, box.height, radius)
+        self._sync()
+
+    def _sync(self, *_args) -> None:
+        self._box_color.rgba = hx(theme.PRIMARY if self.value else theme.SURFACE)
+        self._box_line.rgba = hx(theme.PRIMARY if self.value else theme.BORDER_STRONG)
+        self._check.opacity = 1.0 if self.value else 0.0
 
 
 class ConfirmModal(BaseModal):

@@ -48,9 +48,9 @@ void main() {
   });
 
   group('constants', () {
-    test('the academic week is Sunday through Thursday', () {
-      expect(days, <String>['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday']);
-      expect(sections, <String>['A', 'B', 'C']);
+    test('the academic week is Sunday through Friday with sections A and B', () {
+      expect(days, <String>['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday']);
+      expect(sections, <String>['A', 'B']);
       expect(testTypes, contains('Midterm'));
     });
   });

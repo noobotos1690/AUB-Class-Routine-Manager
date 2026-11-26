@@ -1,15 +1,19 @@
 import 'package:flutter/foundation.dart';
 
+import 'package:flutter/material.dart' show ThemeMode;
+
+import 'data/auth.dart';
 import 'data/database.dart';
 import 'data/models.dart';
 
-enum Role { student, teacher, coordinator }
+enum Role { student, teacher, coordinator, admin }
 
 extension RoleLabel on Role {
   String get label => switch (this) {
         Role.student => 'Student',
         Role.teacher => 'Teacher',
         Role.coordinator => 'Coordinator',
+        Role.admin => 'Admin',
       };
 }
 
@@ -21,6 +25,8 @@ class RoutineState extends ChangeNotifier {
 
   bool loading = true;
   Role role = Role.student;
+  AppUser? currentUser;
+  ThemeMode themeMode = ThemeMode.system;
   String section = 'A';
   String selectedDay = 'Sunday';
   String? teacherId;
@@ -33,10 +39,86 @@ class RoutineState extends ChangeNotifier {
   List<ClassTest> tests = <ClassTest>[];
 
   Future<void> init() async {
+    final saved = await _db.setting('theme_mode');
+    themeMode = switch (saved) {
+      'light' => ThemeMode.light,
+      'dark' => ThemeMode.dark,
+      _ => ThemeMode.system,
+    };
     await reload();
     databasePath = await _db.databasePath();
     notifyListeners();
   }
+
+  // -- auth ---------------------------------------------------------------
+
+  Future<String?> login(String username, String password) async {
+    final user = await _db.userByName(username);
+    if (user == null || !user.active || !verifyPassword(password, user.passwordHash)) {
+      return 'Invalid username or password.';
+    }
+    await _db.touchLogin(user.id);
+    currentUser = user;
+    role = _roleFor(user.role);
+    if (user.teacherId != null) teacherId = user.teacherId;
+    notifyListeners();
+    return null;
+  }
+
+  Future<void> logout() async {
+    currentUser = null;
+    notifyListeners();
+  }
+
+  Future<String?> changePassword(
+      AppUser user, String current, String next, String confirm) async {
+    if (!verifyPassword(current, user.passwordHash)) return 'Current password is incorrect.';
+    if (next.length < 10 ||
+        !RegExp(r'[A-Za-z]').hasMatch(next) ||
+        !RegExp(r'\d').hasMatch(next)) {
+      return 'Password must be at least 10 characters with a letter and a digit.';
+    }
+    if (next.toLowerCase().contains(user.username.toLowerCase())) {
+      return 'Password must not contain the username.';
+    }
+    if (next != confirm) return 'Passwords do not match.';
+    await _db.changePassword(user.id, hashPassword(next));
+    currentUser = await _db.userByName(user.username);
+    notifyListeners();
+    return null;
+  }
+
+  /// Admin and coordinator share the manage dashboards.
+  bool get isManager => role == Role.coordinator || role == Role.admin;
+
+  Role _roleFor(String role) => switch (role) {
+        'teacher' => Role.teacher,
+        'coordinator' => Role.coordinator,
+        'admin' => Role.admin,
+        _ => Role.student,
+      };
+
+  // -- theme ---------------------------------------------------------------
+
+  void cycleTheme() {
+    themeMode = switch (themeMode) {
+      ThemeMode.light => ThemeMode.dark,
+      ThemeMode.dark => ThemeMode.system,
+      ThemeMode.system => ThemeMode.light,
+    };
+    _db.setSetting('theme_mode', switch (themeMode) {
+      ThemeMode.light => 'light',
+      ThemeMode.dark => 'dark',
+      _ => 'system',
+    });
+    notifyListeners();
+  }
+
+  String get themeLabel => switch (themeMode) {
+        ThemeMode.light => 'Light',
+        ThemeMode.dark => 'Dark',
+        _ => 'System',
+      };
 
   Future<void> reload() async {
     teachers = await _db.teachers();
@@ -105,7 +187,7 @@ class RoutineState extends ChangeNotifier {
       return switch (role) {
         Role.student => session.section == section,
         Role.teacher => session.teacherId == teacherId,
-        Role.coordinator => true,
+        Role.coordinator || Role.admin => true,
       };
     }).toList()
       ..sort((a, b) => minutesOf(a.startTime).compareTo(minutesOf(b.startTime)));
@@ -120,7 +202,7 @@ class RoutineState extends ChangeNotifier {
       return switch (role) {
         Role.student => test.section == section,
         Role.teacher => test.teacherId == teacherId,
-        Role.coordinator => true,
+        Role.coordinator || Role.admin => true,
       };
     }).toList()
       ..sort((a, b) {
@@ -194,7 +276,7 @@ class RoutineState extends ChangeNotifier {
   }) async {
     final parsed = DateTime.tryParse(date);
     if (parsed == null) return 'Pick a valid date.';
-    if (parsed.weekday >= 6) return 'Tests cannot be scheduled on Friday or Saturday.';
+    if (parsed.weekday == 6) return 'Tests cannot be scheduled on Saturday.';
     if (minutesOf(end) <= minutesOf(start)) return 'The end time must be after the start time.';
     if (course(courseCode) == null) return 'Pick a course.';
     if (teacher(assignedTeacher) == null) return 'Pick an invigilator.';

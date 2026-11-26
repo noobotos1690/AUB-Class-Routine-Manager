@@ -20,7 +20,8 @@ class StudentRoutinePanel(Panel):
     def __init__(self, dashboard, **kwargs) -> None:
         super().__init__(dashboard, **kwargs)
         section = dashboard.section
-        sessions = self.service.sessions_for_section(section)
+        sessions = self.service.sessions_for_section(
+            section, getattr(self.dashboard, "department_id", None))
         label = "All sections" if section in ("All", "", None) else f"Section {section}"
 
         summary = Card(orientation="horizontal", padding=(dp(18), dp(12)),
@@ -65,7 +66,11 @@ class StudentTestsPanel(Panel):
     def __init__(self, dashboard, **kwargs) -> None:
         super().__init__(dashboard, **kwargs)
         section = dashboard.section
-        tests = [t for t in self.service.tests if section in ("All", "", None) or t.section == section]
+        dept = getattr(self.dashboard, "department_id", None)
+        dept_courses = {c.course_code.upper() for c in self.service.courses_for_department(dept)}
+        tests = [t for t in self.service.tests
+                 if (section in ("All", "", None) or t.section == section)
+                 and (dept is None or t.course_code.upper() in dept_courses)]
         upcoming = [t for t in tests if parse_date(t.date) >= date.today()]
 
         cards = BoxLayout(size_hint_y=None, height=dp(108), spacing=dp(14))

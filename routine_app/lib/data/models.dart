@@ -2,7 +2,7 @@
 
 const String appName = 'AUB Class Routine Manager';
 const String appShort = 'AUB Routine';
-const String appVersion = '1.0.0';
+const String appVersion = '1.1.0';
 const String university = 'Asian University of Bangladesh';
 const String departmentName = 'Department of Computer Science & Engineering';
 const String defaultSemester = 'Fall 2026';
@@ -13,6 +13,7 @@ const List<String> days = <String>[
   'Tuesday',
   'Wednesday',
   'Thursday',
+  'Friday',
 ];
 
 const Map<String, String> dayShort = <String, String>{
@@ -34,7 +35,7 @@ const List<(String, String)> timeSlots = <(String, String)>[
   ('16:50', '18:20'),
 ];
 
-const List<String> sections = <String>['A', 'B', 'C'];
+const List<String> sections = <String>['A', 'B'];
 const List<String> roomTypes = <String>['Classroom', 'Lab'];
 const List<String> roomStates = <String>['Active', 'Maintenance'];
 const List<String> testTypes = <String>['Class Test', 'Quiz', 'Midterm'];
@@ -46,6 +47,56 @@ const List<String> designations = <String>[
   'Lecturer',
 ];
 
+class AppUser {
+  const AppUser({
+    required this.id,
+    required this.username,
+    required this.passwordHash,
+    required this.role,
+    this.departmentId = 'D-001',
+    this.teacherId,
+    this.active = true,
+    this.mustChangePassword = false,
+    this.lastLoginAt,
+  });
+
+  final String id;
+  final String username;
+  final String passwordHash;
+  final String role; // student | teacher | coordinator | admin
+  final String departmentId;
+  final String? teacherId;
+  final bool active;
+  final bool mustChangePassword;
+  final String? lastLoginAt;
+
+  factory AppUser.fromRow(Map<String, Object?> row) => AppUser(
+        id: row['user_id'] as String,
+        username: row['username'] as String,
+        passwordHash: row['password_hash'] as String,
+        role: row['role'] as String,
+        departmentId: row['department_id'] as String? ?? 'D-001',
+        teacherId: row['teacher_id'] as String?,
+        active: (row['active'] as int? ?? 1) == 1,
+        mustChangePassword: (row['must_change_password'] as int? ?? 0) == 1,
+        lastLoginAt: row['last_login_at'] as String?,
+      );
+}
+
+class Department {
+  const Department({
+    required this.id,
+    required this.code,
+    required this.name,
+    this.active = true,
+  });
+
+  final String id;
+  final String code;
+  final String name;
+  final bool active;
+}
+
 class Teacher {
   const Teacher({
     required this.id,
@@ -53,7 +104,7 @@ class Teacher {
     required this.designation,
     required this.email,
     required this.phone,
-    this.department = 'CSE',
+    this.departmentId = 'D-001',
   });
 
   final String id;
@@ -61,7 +112,7 @@ class Teacher {
   final String designation;
   final String email;
   final String phone;
-  final String department;
+  final String departmentId;
 }
 
 class Room {
@@ -93,14 +144,14 @@ class Course {
     required this.title,
     required this.credit,
     required this.semester,
-    this.department = 'CSE',
+    this.departmentId = 'D-001',
   });
 
   final String code;
   final String title;
   final double credit;
   final String semester;
-  final String department;
+  final String departmentId;
 }
 
 class Session {

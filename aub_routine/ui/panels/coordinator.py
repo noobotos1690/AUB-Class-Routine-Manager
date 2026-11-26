@@ -40,7 +40,8 @@ def _small_action(label: str, variant: str, width: float, callback) -> AppButton
 class OverviewPanel(Panel):
     def __init__(self, dashboard, **kwargs) -> None:
         super().__init__(dashboard, **kwargs)
-        stats = self.service.stats()
+        dept = getattr(dashboard, "department_id", None)
+        stats = self.service.stats(dept)
         context = self.service.time_context()
 
         # ------------------------------------------------------------- stat cards
@@ -91,12 +92,15 @@ class OverviewPanel(Panel):
         card.add_widget(box)
 
         teaching = context["teaching_day"]
+        dept = getattr(self.dashboard, "department_id", None)
         if teaching:
-            sessions = [s for s in self.service.sessions if s.day == day_label]
+            sessions = [s for s in self.service.sessions_for_department(dept)
+                        if s.day == day_label]
             caption = f"{len(sessions)} class{'es' if len(sessions) != 1 else ''} scheduled"
         else:
             next_day = config.DAYS[0]
-            sessions = [s for s in self.service.sessions if s.day == next_day]
+            sessions = [s for s in self.service.sessions_for_department(dept)
+                        if s.day == next_day]
             caption = f"No classes today · next teaching day is {next_day}"
 
         if not sessions:
@@ -173,7 +177,11 @@ class OverviewPanel(Panel):
         card.add_widget(header)
         card.add_widget(VSpace(4))
 
-        tests = self.service.upcoming_tests(limit=5)
+        dept = getattr(self.dashboard, "department_id", None)
+        tests = self.service.tests_for_department(dept)
+        upcoming = [t for t in tests
+                    if __import__("datetime").date.fromisoformat(t.date)
+                    >= __import__("datetime").date.today()][:5]
         if not tests:
             card.add_widget(EmptyState("No upcoming tests", "Teachers can add class tests from their dashboard.",
                                        icon="book"))
@@ -232,19 +240,22 @@ class TeachersPanel(Panel):
         search.on_text = self._filter
         bar.add_widget(search)
         bar.add_widget(Widget())
-        add = AppButton(text="Add teacher", icon_name="plus", variant="primary", width=dp(140))
-        add.size_hint_y = 1
-        add.bind(on_release=lambda *_: self._open_form())
-        bar.add_widget(add)
+        if self.can("manage_routine"):
+            add = AppButton(text="Add teacher", icon_name="plus", variant="primary",
+                            width=dp(140))
+            add.size_hint_y = 1
+            add.bind(on_release=lambda *_: self._open_form())
+            bar.add_widget(add)
         self.add(bar)
 
         self.table = Table(self.COLUMNS, row_height=62, empty_title="No teachers yet",
-                           empty_text="Add the first CSE faculty member to start building the routine.",
+                           empty_text="Add the first faculty member to start building the routine.",
                            empty_icon="users")
         self.add(self.table)
 
         self._rows_data = []
-        for teacher in self.service.teachers:
+        dept = getattr(self.dashboard, "department_id", None)
+        for teacher in self.service.teachers_for_department(dept):
             self._rows_data.append(self._build_row(teacher, load.get(teacher.teacher_id, 0)))
         self.table.set_rows(self._rows_data)
         self._search = search
@@ -280,7 +291,8 @@ class TeachersPanel(Panel):
         needle = query.strip().casefold()
         rows = []
         load = self._load_map()
-        for teacher in self.service.teachers:
+        dept = getattr(self.dashboard, "department_id", None)
+        for teacher in self.service.teachers_for_department(dept):
             haystack = f"{teacher.name} {teacher.email} {teacher.teacher_id} {teacher.designation}".casefold()
             if needle and needle not in haystack:
                 continue
@@ -296,8 +308,11 @@ class TeachersPanel(Panel):
             {"key": "designation", "label": "Designation", "type": "select", "required": True,
              "options": [(value, value) for value in config.DESIGNATIONS],
              "value": teacher.designation if teacher else "Lecturer"},
-            {"key": "department", "label": "Department", "required": True,
-             "placeholder": "CSE", "value": teacher.department if teacher else "CSE"},
+            {"key": "department_id", "label": "Department", "type": "select",
+             "required": True,
+             "options": self.service.department_options(active_only=True),
+             "value": teacher.department_id if teacher else
+             (getattr(self.dashboard, "department_id", None) or "D-001")},
             {"key": "email", "label": "Email", "required": True,
              "placeholder": "name@aub.edu.bd", "value": teacher.email if teacher else ""},
             {"key": "phone", "label": "Phone", "required": True,
@@ -307,7 +322,7 @@ class TeachersPanel(Panel):
             title="Edit teacher" if teacher else "Add teacher",
             subtitle="Contact details appear on the coordinator's teacher directory.",
             fields=fields,
-            rows=[["name"], ["designation", "department"], ["email"], ["phone"]],
+            rows=[["name"], ["designation", "department_id"], ["email"], ["phone"]],
             submit_label="Save teacher",
             height=480,
             danger=("Delete", lambda: self._delete(teacher)) if teacher else None,
@@ -451,10 +466,12 @@ class CoursesPanel(Panel):
         search.on_text = self._render
         bar.add_widget(search)
         bar.add_widget(Widget())
-        add = AppButton(text="Add course", icon_name="plus", variant="primary", width=dp(134))
-        add.size_hint_y = 1
-        add.bind(on_release=lambda *_: self._open_form())
-        bar.add_widget(add)
+        if self.can("manage_routine"):
+            add = AppButton(text="Add course", icon_name="plus", variant="primary",
+                            width=dp(134))
+            add.size_hint_y = 1
+            add.bind(on_release=lambda *_: self._open_form())
+            bar.add_widget(add)
         self.add(bar)
 
         self.table = Table(self.COLUMNS, row_height=54, empty_title="No courses yet",
@@ -465,11 +482,12 @@ class CoursesPanel(Panel):
 
     def _render(self, query: str = "") -> None:
         needle = query.strip().casefold()
+        dept = getattr(self.dashboard, "department_id", None)
         counts: dict[str, int] = {}
-        for session in self.service.sessions:
+        for session in self.service.sessions_for_department(dept):
             counts[session.course_code] = counts.get(session.course_code, 0) + 1
         rows = []
-        for course in self.service.courses:
+        for course in self.service.courses_for_department(dept):
             haystack = f"{course.course_code} {course.title} {course.semester}".casefold()
             if needle and needle not in haystack:
                 continue
@@ -498,14 +516,17 @@ class CoursesPanel(Panel):
              "value": f"{course.credit:g}" if course else "3"},
             {"key": "semester", "label": "Semester", "required": True,
              "value": course.semester if course else self.service.semester()},
-            {"key": "department", "label": "Department", "required": True,
-             "value": course.department if course else "CSE"},
+            {"key": "department_id", "label": "Department", "type": "select",
+             "required": True,
+             "options": self.service.department_options(active_only=True),
+             "value": course.department_id if course else
+             (getattr(self.dashboard, "department_id", None) or "D-001")},
         ]
         FormModal(
             title="Edit course" if course else "Add course",
             subtitle="Course codes appear on the routine grid and PDF exports.",
             fields=fields,
-            rows=[["course_code", "credit"], ["title"], ["semester", "department"]],
+            rows=[["course_code", "credit"], ["title"], ["semester", "department_id"]],
             submit_label="Save course",
             height=480,
             danger=("Delete", lambda: self._delete(course)) if course else None,
@@ -549,7 +570,7 @@ class RoutinePanel(Panel):
 
         if self.mode == "section":
             sections = SegmentedControl(
-                options=(("All", "All"), ("A", "A"), ("B", "B"), ("C", "C")),
+                options=tuple((("All", "All"),) + tuple((s, s) for s in config.SECTIONS)),
                 value=self.section,
             )
             sections.on_change = self._set_section
@@ -558,24 +579,32 @@ class RoutinePanel(Panel):
         else:
             from ..widgets import CompactSelect
 
-            picker = CompactSelect(options=self.service.teacher_options(),
-                                   value=self.teacher_id, placeholder="Select teacher", min_width=238)
+            picker = CompactSelect(
+                options=[(t.teacher_id, t.name)
+                         for t in self.service.teachers_for_department(
+                             getattr(self.dashboard, "department_id", None))],
+                value=self.teacher_id, placeholder="Select teacher", min_width=238)
             picker.on_change = self._set_teacher
             bar.add_widget(picker)
 
         bar.add_widget(Widget())
-        add = AppButton(text="Add class", icon_name="plus", variant="primary", width=dp(126))
-        add.size_hint_y = 1
-        add.bind(on_release=lambda *_: self._open_form())
-        bar.add_widget(add)
+        if self.can("manage_routine"):
+            add = AppButton(text="Add class", icon_name="plus", variant="primary",
+                            width=dp(126))
+            add.size_hint_y = 1
+            add.bind(on_release=lambda *_: self._open_form())
+            bar.add_widget(add)
         self.add(bar)
 
+        dept = getattr(self.dashboard, "department_id", None)
         if self.mode == "section":
-            sessions = self.service.sessions_for_section(self.section)
+            sessions = self.service.sessions_for_section(self.section, dept)
             subtitle = ("All sections · " if self.section == "All" else f"Section {self.section} · ") \
                 + f"{len(sessions)} classes per week"
         else:
-            sessions = self.service.sessions_for_teacher(self.teacher_id)
+            sessions = [s for s in self.service.sessions_for_teacher(self.teacher_id)
+                        if self.service.course_department(s.course_code) == dept
+                        or dept is None]
             subtitle = f"{self.service.teacher_name(self.teacher_id)} · {len(sessions)} classes per week"
 
         grid_card = Card(padding=dp(8), size_hint_y=None, border_color=theme.BORDER)
@@ -629,14 +658,19 @@ class RoutinePanel(Panel):
         section_value = session.section if session else prefill.get("section", "A")
         day_value = session.day if session else prefill.get("day", config.DAYS[0])
 
+        dept = getattr(self.dashboard, "department_id", None)
+        dept_courses = {c.course_code for c in self.service.courses_for_department(dept)}
+        teacher_opts = [(t.teacher_id, t.name)
+                        for t in self.service.teachers_for_department(dept)]
         fields = [
             {"key": "course_code", "label": "Course", "type": "select", "required": True,
-             "options": self.service.course_options(), "value": course_value},
+             "options": [o for o in self.service.course_options()
+                         if o[0] in dept_courses or dept is None], "value": course_value},
             {"key": "section", "label": "Section", "type": "select", "required": True,
              "options": [(value, f"Section {value}") for value in config.SECTIONS],
              "value": section_value},
             {"key": "teacher_id", "label": "Teacher", "type": "select", "required": True,
-             "options": self.service.teacher_options(), "value": teacher_value},
+             "options": teacher_opts or self.service.teacher_options(), "value": teacher_value},
             {"key": "room_id", "label": "Room", "type": "select", "required": True,
              "options": self.service.room_options(active_only=True), "value": room_value},
             {"key": "day", "label": "Day", "type": "select", "required": True,
@@ -644,7 +678,7 @@ class RoutinePanel(Panel):
             {"key": "slot", "label": "Time slot", "type": "select", "required": True,
              "options": [(f"{start}-{end}", f"{format_time(start)} - {format_time(end)}")
                          for start, end in config.TIME_SLOTS],
-             "value": slot_value, "hint": "Slots are 90 minutes, Sunday to Thursday."},
+             "value": slot_value, "hint": "Slots are 90 minutes, Sunday to Friday."},
             {"key": "semester", "label": "Semester", "required": True,
              "value": session.semester if session else self.service.semester()},
         ]

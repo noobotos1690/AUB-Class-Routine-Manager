@@ -12,14 +12,14 @@ from pathlib import Path
 
 APP_NAME = "AUB Class Routine Manager"
 APP_SHORT = "AUB Routine"
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.1.0"
 
 UNIVERSITY = "Asian University of Bangladesh"
 DEPARTMENT = "Department of Computer Science & Engineering"
 DEFAULT_SEMESTER = "Fall 2026"
 
-# AUB's academic week runs Sunday-Thursday; Friday and Saturday are off days.
-DAYS: tuple[str, ...] = ("Sunday", "Monday", "Tuesday", "Wednesday", "Thursday")
+# AUB's academic week runs Sunday-Friday; Saturday is the only off day.
+DAYS: tuple[str, ...] = ("Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday")
 DAY_SHORT: dict[str, str] = {
     "Sunday": "Sun",
     "Monday": "Mon",
@@ -29,7 +29,7 @@ DAY_SHORT: dict[str, str] = {
     "Friday": "Fri",
     "Saturday": "Sat",
 }
-OFF_DAYS: tuple[str, ...] = ("Friday", "Saturday")
+OFF_DAYS: tuple[str, ...] = ("Saturday",)
 
 # Standard CSE department slots (start, end) in 24h ``HH:MM`` form.
 TIME_SLOTS: tuple[tuple[str, str], ...] = (
@@ -41,7 +41,7 @@ TIME_SLOTS: tuple[tuple[str, str], ...] = (
     ("16:50", "18:20"),
 )
 
-SECTIONS: tuple[str, ...] = ("A", "B", "C")
+SECTIONS: tuple[str, ...] = ("A", "B")
 ROOM_TYPES: tuple[str, ...] = ("Classroom", "Lab")
 ROOM_STATES: tuple[str, ...] = ("Active", "Maintenance")
 TEST_TYPES: tuple[str, ...] = ("Class Test", "Quiz", "Midterm")
@@ -54,12 +54,28 @@ DESIGNATIONS: tuple[str, ...] = (
 )
 
 CSV_FILES = {
+    "departments": "departments.csv",
     "teachers": "teachers.csv",
     "rooms": "rooms.csv",
     "courses": "courses.csv",
     "sessions": "schedules.csv",
     "tests": "tests.csv",
+    "roles": "roles.csv",
+    "users": "users.csv",
 }
+
+# Permission flags enforced by the service layer for every mutating action.
+PERMISSIONS: tuple[str, ...] = (
+    "manage_users",
+    "reset_other_passwords",
+    "manage_roles",
+    "manage_departments",
+    "manage_routine",
+    "view_routine",
+    "export_pdf",
+)
+
+DASHBOARDS: tuple[str, ...] = ("coordinator", "teacher", "student", "admin")
 
 
 def project_root() -> Path:

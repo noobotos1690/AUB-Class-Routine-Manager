@@ -20,7 +20,7 @@ comes from a scheme role, never a hard-coded hex outside the theme file.
 | `error` | failures, offline indicator, destructive text |
 | `tertiary` (gold, #B98900 derived) | the one explanatory accent, used sparingly |
 
-Light and dark are both generated from the same seed, so contrast behaviour is consistent. No
+The desktop app (1.1.0+) is **light-only**: one palette, no dark mode and no theme toggle; every surface, card, chip and toast is designed against the light tokens for WCAG AA contrast. No
 gradient, glass or shadow is used anywhere; hierarchy comes from surface tone and spacing.
 
 ## 2. Type

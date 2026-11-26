@@ -24,6 +24,17 @@ from kivy.core.window import Window  # noqa: E402
 from kivy.uix.screenmanager import NoTransition  # noqa: E402
 
 from aub_routine.app import AUBRoutineApp  # noqa: E402
+from aub_routine.services import RoutineService  # noqa: E402
+from aub_routine.storage import DataStore  # noqa: E402
+from aub_routine import config  # noqa: E402
+
+# Pre-seed a throwaway admin in the smoke data dir, then log in like a user.
+_smoke_store = DataStore(config.data_dir())
+_smoke_store.load()
+_smoke_svc = RoutineService(_smoke_store)
+if _smoke_svc.needs_setup():
+    _smoke_svc.setup_admin("admin", "ZebraPass123")
+    _smoke_store.save_all()
 
 SHOTS = ROOT / "_shots"
 SHOTS.mkdir(exist_ok=True)
@@ -140,8 +151,21 @@ def close_modals():
             child.dismiss()
 
 
+def do_login():
+    admin = next(u for u in app.service.users if u.username == "admin")
+    app.login(admin)
+
+
 add(1.5, disable_transition)
-add(0.3, shot("01_welcome"))
+add(0.3, shot("00_login"))
+add(0.3, do_login)
+add(0.5, shot("01_dashboard"))
+add(0.3, go("admin"))
+add(0.6, shot("01b_admin_users"))
+add(0.3, panel("roles"))
+add(0.5, shot("01c_admin_roles"))
+add(0.3, panel("departments"))
+add(0.5, shot("01d_admin_departments"))
 add(0.3, go("coordinator"))
 add(0.7, shot("02_coordinator_overview"))
 add(0.3, panel("teachers"))

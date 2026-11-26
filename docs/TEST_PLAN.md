@@ -6,6 +6,13 @@ Android-specific path is claimed as device-tested.
 
 ## 1. Automated suites
 
+### Desktop core — `tests/test_core.py` + `tests/test_auth.py` (unittest)
+
+CSV storage and atomic writes, validation and conflict rules (teacher/room clashes, Saturday
+off-day, section A/B only), department foreign keys and coordinator scoping, PDF exports, PBKDF2
+hashing and policy, login throttle, `must_change_password`, permission denial for non-admin
+actors, last-admin guards, and user serialization without hashes.
+
 ### Desktop agent — `tests/test_companion.py` (unittest)
 
 | Group | Cases |

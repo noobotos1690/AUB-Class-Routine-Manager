@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'state.dart';
 import 'ui/home.dart';
+import 'ui/login_page.dart';
 import 'ui/theme.dart';
 
 void main() {
@@ -40,7 +41,7 @@ class _AubRoutineAppState extends State<AubRoutineApp> {
         debugShowCheckedModeBanner: false,
         theme: AppTheme.light(),
         darkTheme: AppTheme.dark(),
-        themeMode: ThemeMode.system,
+        themeMode: _state.themeMode,
         home: _state.loading
             ? Scaffold(
                 body: Center(
@@ -54,7 +55,9 @@ class _AubRoutineAppState extends State<AubRoutineApp> {
                   ),
                 ),
               )
-            : HomeScreen(state: _state),
+            : _state.currentUser == null
+                ? LoginPage(state: _state)
+                : HomeScreen(state: _state),
       ),
     );
   }

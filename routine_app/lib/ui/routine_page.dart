@@ -20,17 +20,6 @@ class RoutinePage extends StatelessWidget {
 
     return TabBody(
       children: [
-        SegmentedButton<Role>(
-          segments: const [
-            ButtonSegment(value: Role.student, label: Text('Student'), icon: Icon(Icons.school_outlined)),
-            ButtonSegment(value: Role.teacher, label: Text('Teacher'), icon: Icon(Icons.person_outline)),
-            ButtonSegment(value: Role.coordinator, label: Text('Admin'), icon: Icon(Icons.tune)),
-          ],
-          selected: <Role>{state.role},
-          showSelectedIcon: false,
-          onSelectionChanged: (selection) => state.setRole(selection.first),
-        ),
-        const SizedBox(height: Insets.lg),
         if (showSectionPicker)
           Row(
             children: [
@@ -88,7 +77,7 @@ class RoutinePage extends StatelessWidget {
                 style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
               ),
             ),
-            if (state.role == Role.coordinator)
+            if (state.isManager)
               TextButton.icon(
                 onPressed: () => _addClass(context),
                 icon: const Icon(Icons.add, size: 18),
@@ -104,7 +93,7 @@ class RoutinePage extends StatelessWidget {
             message: state.role == Role.student
                 ? 'Nothing scheduled for section ${state.section} on this day.'
                 : 'Nothing scheduled for this ${state.role == Role.teacher ? 'teacher' : 'day'}.',
-            action: state.role == Role.coordinator
+            action: state.isManager
                 ? FilledButton.tonal(
                     onPressed: () => _addClass(context),
                     child: const Text('Add a class'),
@@ -118,7 +107,7 @@ class RoutinePage extends StatelessWidget {
               child: _SessionCard(
                 session: session,
                 state: state,
-                onDelete: state.role == Role.coordinator
+                onDelete: state.isManager
                     ? () => _confirmDelete(context, session)
                     : null,
               ),

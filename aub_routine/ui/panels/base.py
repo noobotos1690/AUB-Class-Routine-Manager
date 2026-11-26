@@ -168,6 +168,9 @@ class Panel(BoxLayout):
         self.add_widget(self.content)
 
     # ------------------------------------------------------------------ helpers
+    def can(self, permission: str) -> bool:
+        return self.service.can(getattr(self.app, "current_user", None), permission)
+
     def notify(self, message: str, kind: str = "success", **kwargs) -> None:
         self.app.notify(message, kind=kind, **kwargs)
 

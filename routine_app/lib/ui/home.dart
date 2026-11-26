@@ -61,6 +61,20 @@ class _HomeScreenState extends State<HomeScreen> {
         ],
       ),
       actions: [
+        IconButton(
+          tooltip: 'Theme: ${widget.state.themeLabel} (tap to switch)',
+          icon: Icon(switch (widget.state.themeMode) {
+            ThemeMode.light => Icons.light_mode_outlined,
+            ThemeMode.dark => Icons.dark_mode_outlined,
+            _ => Icons.brightness_auto_outlined,
+          }),
+          onPressed: widget.state.cycleTheme,
+        ),
+        IconButton(
+          tooltip: 'Log out',
+          icon: const Icon(Icons.logout),
+          onPressed: () => widget.state.logout(),
+        ),
         Padding(
           padding: const EdgeInsets.only(right: Insets.md),
           child: Center(

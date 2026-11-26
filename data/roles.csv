@@ -1,0 +1,5 @@
+role_id,name,base_dashboard,permissions,is_builtin
+ROLE-ADMIN,Admin,admin,manage_users;reset_other_passwords;manage_roles;manage_departments;manage_routine;view_routine;export_pdf,true
+ROLE-COORD,Coordinator,coordinator,view_routine;manage_routine;export_pdf,true
+ROLE-TEACHER,Teacher,teacher,view_routine;manage_routine,true
+ROLE-STUDENT,Student,student,view_routine;export_pdf,true

@@ -44,3 +44,8 @@ tools/.harness/
 
 # Generated PDF exports
 exports/*.pdf
+
+# Local auth/theme artifacts (never commit credentials)
+data/demo_credentials.txt
+data/migration_report.txt
+data/theme_mode.txt

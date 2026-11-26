@@ -1,11 +1,11 @@
-course_code,title,credit,semester,department
-CSE 101,Introduction to Computer Science,3.0,Fall 2026,CSE
-CSE 102,Structured Programming Language,3.0,Fall 2026,CSE
-CSE 201,Data Structures,3.0,Fall 2026,CSE
-CSE 203,Object Oriented Programming,3.0,Fall 2026,CSE
-CSE 301,Database Management Systems,3.0,Fall 2026,CSE
-CSE 303,Operating Systems,3.0,Fall 2026,CSE
-CSE 305,Computer Networks,3.0,Fall 2026,CSE
-CSE 307,Software Engineering,3.0,Fall 2026,CSE
-CSE 401,Machine Learning,3.0,Fall 2026,CSE
-CSE 403,Compiler Design,3.0,Fall 2026,CSE
+course_code,title,credit,semester,department_id
+CSE 101,Introduction to Computer Science,3.0,Fall 2026,D-001
+CSE 102,Structured Programming Language,3.0,Fall 2026,D-001
+CSE 201,Data Structures,3.0,Fall 2026,D-001
+CSE 203,Object Oriented Programming,3.0,Fall 2026,D-001
+CSE 301,Database Management Systems,3.0,Fall 2026,D-001
+CSE 303,Operating Systems,3.0,Fall 2026,D-001
+CSE 305,Computer Networks,3.0,Fall 2026,D-001
+CSE 307,Software Engineering,3.0,Fall 2026,D-001
+CSE 401,Machine Learning,3.0,Fall 2026,D-001
+CSE 403,Compiler Design,3.0,Fall 2026,D-001

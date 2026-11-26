@@ -38,9 +38,9 @@ class TestStorage(StoreTestCase):
     def test_first_run_seeds_all_tables(self) -> None:
         self.assertEqual(len(self.store.teachers.all()), 8)
         self.assertEqual(len(self.store.rooms.all()), 7)
-        self.assertEqual(len(self.store.courses.all()), 10)
-        self.assertEqual(len(self.store.sessions.all()), 33)
-        self.assertEqual(len(self.store.tests.all()), 5)
+        self.assertEqual(len(self.store.courses.all()), 13)
+        self.assertEqual(len(self.store.sessions.all()), 39)
+        self.assertEqual(len(self.store.tests.all()), 6)
         for name in config.CSV_FILES.values():
             self.assertTrue((self.tmp / name).exists(), name)
 
@@ -80,7 +80,7 @@ class TestStorage(StoreTestCase):
         self.store.save_all()
         with (self.tmp / config.CSV_FILES["sessions"]).open(encoding="utf-8", newline="") as handle:
             rows = list(csv.DictReader(handle))
-        self.assertEqual(len(rows), 33)
+        self.assertEqual(len(rows), 39)
         self.assertIn("session_id", rows[0])
         self.assertFalse((self.tmp / "schedules.csv.tmp").exists())
 
@@ -105,7 +105,7 @@ class TestTeacherRules(StoreTestCase):
     def test_add_teacher_generates_sequential_id(self) -> None:
         teacher = self.service.save_teacher({
             "name": "Ayesha Rahman", "designation": "Lecturer",
-            "email": "ayesha@aub.edu.bd", "phone": "01700-000000", "department": "CSE",
+            "email": "ayesha@aub.edu.bd", "phone": "01700-000000", "department_id": "D-001",
         })
         self.assertEqual(teacher.teacher_id, "T-009")
         self.assertEqual(self.service.teacher_name("T-009"), "Ayesha Rahman")
@@ -113,20 +113,21 @@ class TestTeacherRules(StoreTestCase):
     def test_teacher_requires_fields(self) -> None:
         with self.assertRaises(ValidationError) as ctx:
             self.service.save_teacher({"name": "", "designation": "Lecturer",
-                                       "email": "", "phone": ""})
+                                       "email": "", "phone": "", "department_id": "D-001"})
         self.assertIn("required", str(ctx.exception).lower())
 
     def test_teacher_email_is_validated(self) -> None:
         with self.assertRaises(ValidationError) as ctx:
             self.service.save_teacher({"name": "Test Person", "designation": "Lecturer",
-                                       "email": "not-an-email", "phone": "017"})
+                                       "email": "not-an-email", "phone": "017",
+                                       "department_id": "D-001"})
         self.assertEqual(ctx.exception.field_name, "email")
 
     def test_duplicate_teacher_name_rejected(self) -> None:
         with self.assertRaises(ValidationError):
             self.service.save_teacher({
                 "name": "Dr. Md. Rafiqul Islam", "designation": "Professor",
-                "email": "other@aub.edu.bd", "phone": "01700",
+                "email": "other@aub.edu.bd", "phone": "01700", "department_id": "D-001",
             })
 
     def test_delete_teacher_with_classes_is_blocked(self) -> None:
@@ -170,7 +171,7 @@ class TestScheduling(StoreTestCase):
             "course_code": "CSE 401", "teacher_id": "T-008", "room_id": "R-002",
             "day": "Sunday", "slot": "08:00-09:30", "section": "A",
         })
-        self.assertEqual(session.session_id, "S-034")
+        self.assertEqual(session.session_id, "S-040")
         reloaded = DataStore(self.tmp)
         reloaded.load()
         self.assertIsNotNone(reloaded.sessions.get(session.session_id))
@@ -203,7 +204,7 @@ class TestScheduling(StoreTestCase):
         with self.assertRaises(ValidationError):
             self.service.save_session({
                 "course_code": "CSE 101", "teacher_id": "T-001", "room_id": "R-001",
-                "day": "Friday", "slot": "08:00-09:30", "section": "A",
+                "day": "Saturday", "slot": "08:00-09:30", "section": "A",
             })
 
     def test_edit_moves_a_class(self) -> None:
@@ -214,12 +215,12 @@ class TestScheduling(StoreTestCase):
             "end_time": "09:30", "section": session.section, "semester": session.semester,
         }, session.session_id)
         self.assertEqual(updated.day, "Monday")
-        self.assertEqual(len(self.service.sessions), 33)
+        self.assertEqual(len(self.service.sessions), 39)
 
     def test_delete_session(self) -> None:
         self.service.delete_session("S-001")
         self.assertIsNone(self.store.sessions.get("S-001"))
-        self.assertEqual(len(self.service.sessions), 32)
+        self.assertEqual(len(self.service.sessions), 38)
 
 
 class TestTests(StoreTestCase):
@@ -235,12 +236,12 @@ class TestTests(StoreTestCase):
 
     def test_add_test(self) -> None:
         test = self.service.save_test(self._payload())
-        self.assertEqual(test.test_id, "CT-006")
+        self.assertEqual(test.test_id, "CT-007")
         self.assertEqual(test.date, "2026-12-06")
 
     def test_weekend_test_rejected(self) -> None:
         with self.assertRaises(ValidationError) as ctx:
-            self.service.save_test(self._payload(date="2026-12-04"))  # Friday
+            self.service.save_test(self._payload(date="2026-12-05"))  # Saturday
         self.assertEqual(ctx.exception.field_name, "date")
 
     def test_room_clash_on_same_date_rejected(self) -> None:
@@ -253,8 +254,8 @@ class TestTests(StoreTestCase):
             self.service.save_test(self._payload(start_time="11:00", end_time="10:00"))
 
     def test_teacher_sees_only_own_tests(self) -> None:
-        mine = self.service.tests_for_teacher("T-007")
-        self.assertTrue(all(test.teacher_id == "T-007" for test in mine))
+        mine = self.service.tests_for_teacher("T-008")
+        self.assertTrue(all(test.teacher_id == "T-008" for test in mine))
         self.assertGreaterEqual(len(mine), 1)
 
 
@@ -273,7 +274,7 @@ class TestRoomStatus(StoreTestCase):
         self.assertIn("Thu", by_code["C-202"].next_label)
 
     def test_weekend_is_available(self) -> None:
-        statuses = self.service.room_statuses(datetime(2026, 11, 6, 10, 0))  # Friday
+        statuses = self.service.room_statuses(datetime(2026, 11, 7, 10, 0))  # Saturday
         self.assertTrue(all(status.state in ("Available", "Maintenance") for status in statuses))
 
 
@@ -309,7 +310,7 @@ class TestPdf(StoreTestCase):
         out = self.tmp / "pdfs"
         result = build_test_routine(self.service, section="B", output_dir=out)
         self.assertIn("Section_B", result.path.name)
-        self.assertEqual(result.count, 2)
+        self.assertEqual(result.count, 4)
 
 
 if __name__ == "__main__":

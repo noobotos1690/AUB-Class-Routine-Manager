@@ -11,9 +11,9 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from typing import Iterable, Sequence
 
-from . import config
-from .config import DAYS, DEFAULT_SEMESTER, OFF_DAYS, SECTIONS, TEST_TYPES
-from .models import ClassTest, Course, Room, Session, Teacher
+from . import config, passwords
+from .config import DAYS, DEFAULT_SEMESTER, OFF_DAYS, PERMISSIONS, SECTIONS, TEST_TYPES
+from .models import ClassTest, Course, Department, Role, Room, Session, Teacher, User
 from .storage import DataStore
 
 
@@ -109,6 +109,8 @@ class Snapshot:
 class RoutineService:
     def __init__(self, store: DataStore) -> None:
         self.store = store
+        self.actor: User | None = None  # set at login; None = unrestricted (tests/tools)
+        self._login_attempts: dict[str, tuple[int, float]] = {}
         self._reload_maps()
 
     # ------------------------------------------------------------------ lookups
@@ -116,6 +118,9 @@ class RoutineService:
         self._teachers = {t.teacher_id: t for t in self.store.teachers.all()}
         self._rooms = {r.room_id: r for r in self.store.rooms.all()}
         self._courses = {c.course_code.upper(): c for c in self.store.courses.all()}
+        self._departments = {d.department_id: d for d in self.store.departments.all()}
+        self._roles = {r.role_id: r for r in self.store.roles.all()}
+        self._users = {u.username.casefold(): u for u in self.store.users.all()}
 
     def refresh(self) -> None:
         self._reload_maps()
@@ -148,6 +153,74 @@ class RoutineService:
 
     def course(self, code: str) -> Course | None:
         return self._courses.get((code or "").strip().upper())
+
+    # ------------------------------------------------------------- departments
+    @property
+    def departments(self) -> list[Department]:
+        return sorted(self.store.departments.all(), key=lambda d: d.code)
+
+    def department(self, department_id: str) -> Department | None:
+        return self._departments.get(department_id)
+
+    def department_name(self, department_id: str) -> str:
+        dept = self.department(department_id)
+        return dept.name if dept else ""
+
+    def department_label(self, department_id: str) -> str:
+        dept = self.department(department_id)
+        return f"{dept.code} · {dept.name}" if dept else (department_id or "—")
+
+    def department_options(self, *, active_only: bool = False) -> list[tuple[str, str]]:
+        depts = [d for d in self.departments if not active_only or d.is_active]
+        return [(d.department_id, f"{d.code} — {d.name}") for d in depts]
+
+    def course_department(self, code: str) -> str:
+        course = self.course(code)
+        return course.department_id if course else ""
+
+    def _require_department(self, department_id: str | None, field_name: str = "department_id") -> str:
+        dept_id = (department_id or "").strip()
+        dept = self.department(dept_id)
+        if not dept:
+            raise ValidationError("Pick a department from the list.", field_name)
+        if not dept.is_active:
+            raise ValidationError(f"{dept.code} is inactive.", field_name)
+        return dept_id
+
+    # ------------------------------------------------------- department scoping
+    def _dept_filter(self, department_id: str | None) -> str | None:
+        """None / '' means 'all departments'; otherwise scope to one id."""
+        if not department_id:
+            return None
+        return department_id if self.department(department_id) else None
+
+    def courses_for_department(self, department_id: str | None = None) -> list[Course]:
+        scope = self._dept_filter(department_id)
+        if scope is None:
+            return self.courses
+        return [c for c in self.courses if c.department_id == scope]
+
+    def teachers_for_department(self, department_id: str | None = None) -> list[Teacher]:
+        scope = self._dept_filter(department_id)
+        if scope is None:
+            return self.teachers
+        return [t for t in self.teachers if t.department_id == scope]
+
+    def sessions_for_department(self, department_id: str | None = None) -> list[Session]:
+        scope = self._dept_filter(department_id)
+        if scope is None:
+            return self.sessions
+        dept_courses = {c.course_code.upper() for c in self.courses
+                        if c.department_id == scope}
+        return [s for s in self.sessions if s.course_code.upper() in dept_courses]
+
+    def tests_for_department(self, department_id: str | None = None) -> list[ClassTest]:
+        scope = self._dept_filter(department_id)
+        if scope is None:
+            return self.tests
+        dept_courses = {c.course_code.upper() for c in self.courses
+                        if c.department_id == scope}
+        return [t for t in self.tests if t.course_code.upper() in dept_courses]
 
     def teacher_name(self, teacher_id: str) -> str:
         teacher = self.teacher(teacher_id)
@@ -191,17 +264,352 @@ class RoutineService:
             issues=issues,
         )
 
-    def stats(self) -> dict[str, int]:
+    def stats(self, department_id: str | None = None) -> dict[str, int]:
+        scope = self._dept_filter(department_id)
+        teachers = self.teachers_for_department(scope)
+        courses = self.courses_for_department(scope)
+        sessions = self.sessions_for_department(scope)
+        tests = self.tests_for_department(scope)
         active_rooms = [r for r in self.rooms if r.status == "Active"]
         return {
-            "teachers": len(self._teachers),
+            "teachers": len(teachers),
             "rooms": len(self._rooms),
             "labs": len([r for r in self._rooms.values() if r.is_lab]),
             "active_rooms": len(active_rooms),
-            "sessions": len(self.store.sessions.all()),
-            "tests": len(self.store.tests.all()),
-            "courses": len(self._courses),
+            "sessions": len(sessions),
+            "tests": len(tests),
+            "courses": len(courses),
         }
+
+    # -------------------------------------------------------------- permissions
+    def role(self, role_id: str) -> Role | None:
+        return self._roles.get(role_id)
+
+    @property
+    def roles(self) -> list[Role]:
+        return sorted(self.store.roles.all(), key=lambda r: r.name)
+
+    @property
+    def users(self) -> list[User]:
+        return sorted(self.store.users.all(), key=lambda u: u.username.casefold())
+
+    def can(self, user: User | None, permission: str) -> bool:
+        if user is None:
+            return True  # unrestricted system context (tests, tools, migrations)
+        role = self.role(user.role_id)
+        return role is not None and role.has(permission)
+
+    def _check(self, permission: str) -> None:
+        """Enforce a permission for the logged-in actor on mutating calls."""
+        if self.actor is not None and not self.can(self.actor, permission):
+            raise ValidationError("You do not have permission to perform this action.")
+
+    def require_admin_actor(self, actor: User | None) -> User:
+        if actor is None or not actor.active:
+            raise ValidationError("Sign in to continue.")
+        if not self.can(actor, "manage_users"):
+            raise ValidationError("Only an administrator can manage users and roles.")
+        return actor
+
+    # -------------------------------------------------------------------- auth
+    def needs_setup(self) -> bool:
+        """True when no active Admin account exists (first run / migration)."""
+        return not any(
+            self.can(u, "manage_users") and u.active
+            for u in self.store.users.all()
+        )
+
+    def login(self, username: str, password: str) -> User | None:
+        """Authenticate; returns the User or None. Never reveals which part failed."""
+        import time as _time
+
+        key = (username or "").strip().casefold()
+        fails, locked_until = self._login_attempts.get(key, (0, 0.0))
+        now = _time.monotonic()
+        if fails >= 5 and now < locked_until:
+            return None
+        user = self._users.get(key)
+        ok = (
+            user is not None
+            and user.active
+            and user.password_hash
+            and passwords.verify_password(password or "", user.password_hash)
+        )
+        if not ok:
+            fails = fails + 1 if now >= locked_until else fails
+            cooldown = 30.0 if fails >= 5 else 0.0
+            self._login_attempts[key] = (fails, now + cooldown if cooldown else 0.0)
+            return None
+        self._login_attempts.pop(key, None)
+        stamp = datetime.now().isoformat(timespec="seconds")
+        self.store.users.upsert(user.updated(last_login_at=stamp))
+        self.store.save("users")
+        self._reload_maps()
+        return self.store.users.get(user.user_id)
+
+    def setup_admin(self, username: str, password: str) -> User:
+        """Create the first administrator (only allowed while needs_setup())."""
+        if not self.needs_setup():
+            raise ValidationError("An administrator already exists.")
+        return self._create_user_record(
+            username=username, password=password, role_id="ROLE-ADMIN",
+            department_id="", teacher_id="", must_change=False,
+        )
+
+    def change_password(self, user: User, current_password: str, new_password: str) -> None:
+        if not passwords.verify_password(current_password or "", user.password_hash):
+            raise ValidationError("Current password is incorrect.", "current_password")
+        problem = passwords.validate_password(new_password or "", user.username)
+        if problem:
+            raise ValidationError(problem, "new_password")
+        if passwords.verify_password(new_password or "", user.password_hash):
+            raise ValidationError("New password must differ from the current one.", "new_password")
+        self.store.users.upsert(user.updated(
+            password_hash=passwords.hash_password(new_password),
+            must_change_password=False,
+        ))
+        self.store.save("users")
+        self._reload_maps()
+
+    def reset_password(self, actor: User, user_id: str, new_password: str) -> None:
+        """Admin-only reset: sets a temporary password and forces a change."""
+        self.require_admin_actor(actor)
+        if not self.can(actor, "reset_other_passwords"):
+            raise ValidationError("You cannot reset other users' passwords.")
+        target = self.store.users.get(user_id)
+        if not target:
+            raise ValidationError("That user no longer exists.")
+        problem = passwords.validate_password(new_password or "", target.username)
+        if problem:
+            raise ValidationError(problem, "new_password")
+        self.store.users.upsert(target.updated(
+            password_hash=passwords.hash_password(new_password),
+            must_change_password=True,
+        ))
+        self.store.save("users")
+        self._reload_maps()
+
+    # ------------------------------------------------------------ user admin
+    def _create_user_record(self, *, username: str, password: str, role_id: str,
+                            department_id: str, teacher_id: str,
+                            must_change: bool) -> User:
+        name = _required(username, "Username")
+        if not name.replace("_", "").replace("-", "").replace(".", "").isalnum():
+            raise ValidationError("Username may only contain letters, digits, '-', '_' and '.'",
+                                  "username")
+        if self._users.get(name.casefold()):
+            raise ValidationError("That username is already taken.", "username")
+        problem = passwords.validate_password(password or "", name)
+        if problem:
+            raise ValidationError(problem, "password")
+        role = self.role(role_id)
+        if not role:
+            raise ValidationError("Pick a role.", "role_id")
+        existing = self.store.users.all()
+        user = User(
+            user_id=self._next_id("U", (u.user_id for u in existing)),
+            username=name,
+            password_hash=passwords.hash_password(password),
+            role_id=role_id,
+            department_id=department_id,
+            teacher_id=teacher_id,
+            active=True,
+            must_change_password=must_change,
+            created_at=datetime.now().isoformat(timespec="seconds"),
+        )
+        self.store.users.upsert(user)
+        self.store.save("users")
+        self._reload_maps()
+        return user
+
+    def save_user(self, actor: User, payload: dict[str, str],
+                  user_id: str | None = None) -> User:
+        """Create or update a user. Admin-only via manage_users."""
+        self.require_admin_actor(actor)
+        role_id = _required(payload.get("role_id"), "Role")
+        role = self.role(role_id)
+        if not role:
+            raise ValidationError("Pick a role.", "role_id")
+        department_id = (payload.get("department_id") or "").strip()
+        if role.base_dashboard in ("coordinator", "teacher", "student") and not department_id:
+            department_id = self._dept_filter(None) or ""
+        if department_id:
+            department_id = self._require_department(department_id)
+        teacher_id = (payload.get("teacher_id") or "").strip()
+        if teacher_id and not self.teacher(teacher_id):
+            raise ValidationError("Pick a teacher from the list.", "teacher_id")
+
+        if user_id:
+            current = self.store.users.get(user_id)
+            if not current:
+                raise ValidationError("That user no longer exists.")
+            username = _required(payload.get("username"), "Username")
+            clash = next((u for u in self.store.users.all()
+                          if u.username.casefold() == username.casefold()
+                          and u.user_id != user_id), None)
+            if clash:
+                raise ValidationError("That username is already taken.", "username")
+            updated = current.updated(
+                username=username, role_id=role_id, department_id=department_id,
+                teacher_id=teacher_id,
+            )
+            # Guard: cannot demote the last active admin.
+            if current.role_id == "ROLE-ADMIN" and role_id != "ROLE-ADMIN":
+                self._ensure_not_last_admin(current)
+            self.store.users.upsert(updated)
+            self.store.save("users")
+            self._reload_maps()
+            return updated
+
+        password = payload.get("password") or ""
+        return self._create_user_record(
+            username=payload.get("username", ""), password=password,
+            role_id=role_id, department_id=department_id, teacher_id=teacher_id,
+            must_change=True,
+        )
+
+    def set_user_active(self, actor: User, user_id: str, active: bool) -> None:
+        self.require_admin_actor(actor)
+        target = self.store.users.get(user_id)
+        if not target:
+            raise ValidationError("That user no longer exists.")
+        if target.user_id == actor.user_id and not active:
+            raise ValidationError("You cannot deactivate your own account.")
+        if not active:
+            self._ensure_not_last_admin(target)
+        self.store.users.upsert(target.updated(active=active))
+        self.store.save("users")
+        self._reload_maps()
+
+    def delete_user(self, actor: User, user_id: str) -> None:
+        self.require_admin_actor(actor)
+        target = self.store.users.get(user_id)
+        if not target:
+            raise ValidationError("That user no longer exists.")
+        if target.user_id == actor.user_id:
+            raise ValidationError("You cannot delete your own account.")
+        self._ensure_not_last_admin(target)
+        self.store.users.delete(user_id)
+        self.store.save("users")
+        self._reload_maps()
+
+    def _ensure_not_last_admin(self, target: User) -> None:
+        if target.role_id != "ROLE-ADMIN" or not target.active:
+            return
+        others = [u for u in self.store.users.all()
+                  if u.user_id != target.user_id and u.active
+                  and self.can(u, "manage_users")]
+        if not others:
+            raise ValidationError("Cannot remove the last active administrator.")
+
+    # ------------------------------------------------------------ role admin
+    def save_role(self, actor: User, payload: dict[str, str],
+                  role_id: str | None = None) -> Role:
+        """Create a custom role or edit permissions of a non-builtin role."""
+        self.require_admin_actor(actor)
+        if not self.can(actor, "manage_roles"):
+            raise ValidationError("You cannot manage roles.")
+        name = _required(payload.get("name"), "Role name")
+        base = (payload.get("base_dashboard") or "").strip()
+        if base not in config.DASHBOARDS:
+            raise ValidationError("Pick a dashboard.", "base_dashboard")
+        flags = payload.get("permissions") or ""
+        chosen = {part.strip() for part in flags.split(";") if part.strip()}
+        unknown = chosen - set(PERMISSIONS)
+        if unknown:
+            raise ValidationError(f"Unknown permission(s): {', '.join(sorted(unknown))}.")
+        # Only Admin may grant admin-level powers.
+        if chosen & {"manage_users", "reset_other_passwords", "manage_roles",
+                     "manage_departments"} and not self.can(actor, "manage_users"):
+            raise ValidationError("Only an administrator can grant admin permissions.")
+        permissions = ";".join(p for p in PERMISSIONS if p in chosen)
+
+        if role_id:
+            current = self.role(role_id)
+            if not current:
+                raise ValidationError("That role no longer exists.")
+            if current.is_builtin:
+                raise ValidationError("Built-in roles cannot be edited.")
+            if current.role_id == "ROLE-ADMIN":
+                raise ValidationError("The Admin role cannot be edited.")
+            role = current.updated(name=name, base_dashboard=base, permissions=permissions)
+            self.store.roles.upsert(role)
+        else:
+            existing = self.store.roles.all()
+            role = Role(
+                role_id=self._next_id("ROLE", (r.role_id for r in existing)),
+                name=name, base_dashboard=base, permissions=permissions,
+                is_builtin=False,
+            )
+            self.store.roles.upsert(role)
+        self.store.save("roles")
+        self._reload_maps()
+        return role
+
+    def delete_role(self, actor: User, role_id: str) -> None:
+        self.require_admin_actor(actor)
+        if not self.can(actor, "manage_roles"):
+            raise ValidationError("You cannot manage roles.")
+        role = self.role(role_id)
+        if not role:
+            raise ValidationError("That role no longer exists.")
+        if role.is_builtin:
+            raise ValidationError("Built-in roles cannot be deleted.")
+        in_use = [u for u in self.store.users.all() if u.role_id == role_id]
+        if in_use:
+            raise ValidationError(f"Cannot delete: {len(in_use)} user(s) still use this role.")
+        self.store.roles.delete(role_id)
+        self.store.save("roles")
+        self._reload_maps()
+
+    # ------------------------------------------------------- department admin
+    def save_department(self, actor: User, payload: dict[str, str],
+                        department_id: str | None = None) -> Department:
+        self.require_admin_actor(actor)
+        if not self.can(actor, "manage_departments"):
+            raise ValidationError("You cannot manage departments.")
+        code = _required(payload.get("code"), "Department code").upper()
+        name = _required(payload.get("name"), "Department name")
+        existing = self.store.departments.all()
+        duplicate = next((d for d in existing
+                          if d.code.casefold() == code.casefold()
+                          and d.department_id != department_id), None)
+        if duplicate:
+            raise ValidationError(f"Department code '{code}' already exists.", "code")
+        if department_id:
+            current = self.department(department_id)
+            if not current:
+                raise ValidationError("That department no longer exists.")
+            dept = current.updated(code=code, name=name)
+        else:
+            dept = Department(
+                department_id=self._next_id("D", (d.department_id for d in existing)),
+                code=code, name=name,
+            )
+        self.store.departments.upsert(dept)
+        self.store.save("departments")
+        self._reload_maps()
+        return dept
+
+    def set_department_active(self, actor: User, department_id: str, active: bool) -> None:
+        self.require_admin_actor(actor)
+        if not self.can(actor, "manage_departments"):
+            raise ValidationError("You cannot manage departments.")
+        dept = self.department(department_id)
+        if not dept:
+            raise ValidationError("That department no longer exists.")
+        if not active:
+            refs = (
+                sum(1 for t in self.store.teachers.all() if t.department_id == department_id)
+                + sum(1 for c in self.store.courses.all() if c.department_id == department_id)
+                + sum(1 for u in self.store.users.all() if u.department_id == department_id)
+            )
+            if refs:
+                raise ValidationError(
+                    f"Cannot deactivate: {refs} record(s) still reference this department.")
+        self.store.departments.upsert(dept.updated(active="Active" if active else "Inactive"))
+        self.store.save("departments")
+        self._reload_maps()
 
     # ---------------------------------------------------------------- id helpers
     @staticmethod
@@ -215,11 +623,12 @@ class RoutineService:
 
     # ------------------------------------------------------------------ teachers
     def save_teacher(self, payload: dict[str, str], teacher_id: str | None = None) -> Teacher:
+        self._check("manage_routine")
         name = _required(payload.get("name"), "Teacher name")
         designation = _required(payload.get("designation"), "Designation")
         email = _required(payload.get("email"), "Email")
         phone = _required(payload.get("phone"), "Phone")
-        department = (payload.get("department") or "CSE").strip() or "CSE"
+        department_id = self._require_department(payload.get("department_id"))
 
         if "@" not in email or email.startswith("@") or email.endswith("@"):
             raise ValidationError("Enter a valid email address.", "email")
@@ -237,7 +646,8 @@ class RoutineService:
             if not current:
                 raise ValidationError("That teacher no longer exists.")
             teacher = current.updated(
-                name=name, designation=designation, email=email, phone=phone, department=department
+                name=name, designation=designation, email=email, phone=phone,
+                department_id=department_id,
             )
         else:
             teacher = Teacher(
@@ -246,7 +656,7 @@ class RoutineService:
                 designation=designation,
                 email=email,
                 phone=phone,
-                department=department,
+                department_id=department_id,
             )
         self.store.teachers.upsert(teacher)
         self.store.save("teachers")
@@ -254,6 +664,7 @@ class RoutineService:
         return teacher
 
     def delete_teacher(self, teacher_id: str) -> None:
+        self._check("manage_routine")
         sessions = [s for s in self.store.sessions.all() if s.teacher_id == teacher_id]
         tests = [t for t in self.store.tests.all() if t.teacher_id == teacher_id]
         if sessions or tests:
@@ -272,6 +683,7 @@ class RoutineService:
 
     # --------------------------------------------------------------------- rooms
     def save_room(self, payload: dict[str, str], room_id: str | None = None) -> Room:
+        self._check("manage_routine")
         code = _required(payload.get("room_code"), "Room code")
         room_type = _required(payload.get("room_type"), "Room type")
         if room_type not in config.ROOM_TYPES:
@@ -315,6 +727,7 @@ class RoutineService:
         return room
 
     def delete_room(self, room_id: str) -> None:
+        self._check("manage_routine")
         sessions = [s for s in self.store.sessions.all() if s.room_id == room_id]
         tests = [t for t in self.store.tests.all() if t.room_id == room_id]
         if sessions or tests:
@@ -333,18 +746,19 @@ class RoutineService:
 
     # ------------------------------------------------------------------- courses
     def save_course(self, payload: dict[str, str], code: str | None = None) -> Course:
+        self._check("manage_routine")
         course_code = _required(payload.get("course_code"), "Course code").upper()
         title = _required(payload.get("title"), "Course title")
         credit = _credit_value(payload.get("credit"))
         semester = _required(payload.get("semester"), "Semester")
-        department = (payload.get("department") or "CSE").strip() or "CSE"
+        department_id = self._require_department(payload.get("department_id"))
 
         existing = self.store.courses.all()
         if not code:
             duplicate = next((c for c in existing if c.course_code.upper() == course_code), None)
             if duplicate:
                 raise ValidationError(f"Course '{course_code}' already exists.", "course_code")
-            course = Course(course_code, title, credit, semester, department)
+            course = Course(course_code, title, credit, semester, department_id)
         else:
             current = self.store.courses.get(code)
             if not current:
@@ -365,7 +779,7 @@ class RoutineService:
                     )
             course = current.updated(
                 course_code=course_code, title=title, credit=credit,
-                semester=semester, department=department,
+                semester=semester, department_id=department_id,
             )
         self.store.courses.upsert(course)
         self.store.save("courses")
@@ -373,6 +787,7 @@ class RoutineService:
         return course
 
     def delete_course(self, code: str) -> None:
+        self._check("manage_routine")
         sessions = [s for s in self.store.sessions.all() if s.course_code == code]
         tests = [t for t in self.store.tests.all() if t.course_code == code]
         if sessions or tests:
@@ -391,6 +806,7 @@ class RoutineService:
 
     # ------------------------------------------------------------------ schedule
     def save_session(self, payload: dict[str, str], session_id: str | None = None) -> Session:
+        self._check("manage_routine")
         course_code = _required(payload.get("course_code"), "Course").upper()
         teacher_id = _required(payload.get("teacher_id"), "Teacher")
         room_id = _required(payload.get("room_id"), "Room")
@@ -399,9 +815,9 @@ class RoutineService:
         semester = (payload.get("semester") or self.semester()).strip() or self.semester()
 
         if day not in DAYS:
-            raise ValidationError("Classes run Sunday to Thursday.", "day")
+            raise ValidationError("Classes run Sunday to Friday; Saturday is the off day.", "day")
         if section not in SECTIONS:
-            raise ValidationError("Section must be A, B or C.", "section")
+            raise ValidationError("Section must be A or B.", "section")
         if not self.course(course_code):
             raise ValidationError("Pick a course from the list.", "course_code")
         if not self.teacher(teacher_id):
@@ -485,6 +901,7 @@ class RoutineService:
             raise ValidationError("; ".join(dict.fromkeys(problems)) + ".")
 
     def delete_session(self, session_id: str) -> None:
+        self._check("manage_routine")
         if not self.store.sessions.delete(session_id):
             raise ValidationError("That class no longer exists.")
         self.store.save("sessions")
@@ -492,10 +909,12 @@ class RoutineService:
     def sessions_for_teacher(self, teacher_id: str) -> list[Session]:
         return [s for s in self.sessions if s.teacher_id == teacher_id]
 
-    def sessions_for_section(self, section: str | None) -> list[Session]:
+    def sessions_for_section(self, section: str | None,
+                             department_id: str | None = None) -> list[Session]:
+        scoped = self.sessions_for_department(department_id)
         if not section or section == "All":
-            return self.sessions
-        return [s for s in self.sessions if s.section == section]
+            return scoped
+        return [s for s in scoped if s.section == section]
 
     def sessions_for_room(self, room_id: str) -> list[Session]:
         return [s for s in self.sessions if s.room_id == room_id]
@@ -522,6 +941,7 @@ class RoutineService:
 
     # -------------------------------------------------------------------- tests
     def save_test(self, payload: dict[str, str], test_id: str | None = None) -> ClassTest:
+        self._check("manage_routine")
         course_code = _required(payload.get("course_code"), "Course").upper()
         teacher_id = _required(payload.get("teacher_id"), "Teacher")
         room_id = _required(payload.get("room_id"), "Room")
@@ -533,7 +953,7 @@ class RoutineService:
         raw_date = _required(payload.get("date"), "Date")
         test_date = parse_date(raw_date)
         if test_date.strftime("%A") in OFF_DAYS:
-            raise ValidationError("Tests are scheduled Sunday to Thursday.", "date")
+            raise ValidationError("Tests cannot be scheduled on Saturday.", "date")
         if not self.course(course_code):
             raise ValidationError("Pick a course from the list.", "course_code")
         if not self.teacher(teacher_id):
@@ -546,7 +966,7 @@ class RoutineService:
         if test_type not in TEST_TYPES:
             raise ValidationError("Pick a test type from the list.", "test_type")
         if section not in SECTIONS:
-            raise ValidationError("Section must be A, B or C.", "section")
+            raise ValidationError("Section must be A or B.", "section")
 
         start = _required(payload.get("start_time"), "Start time")
         end = _required(payload.get("end_time"), "End time")
@@ -609,6 +1029,7 @@ class RoutineService:
             raise ValidationError("; ".join(dict.fromkeys(problems)) + ".")
 
     def delete_test(self, test_id: str) -> None:
+        self._check("manage_routine")
         if not self.store.tests.delete(test_id):
             raise ValidationError("That test no longer exists.")
         self.store.save("tests")

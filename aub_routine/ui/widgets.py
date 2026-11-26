@@ -272,7 +272,7 @@ class AppButton(ButtonBehavior, BoxLayout):
         "ghost": (theme.SURFACE, theme.MUTED, theme.SURFACE, theme.SURFACE_ALT),
         "danger": (theme.DANGER_SOFT, theme.DANGER, theme.DANGER_LINE, "#FECACA"),
         "success": (theme.SUCCESS_SOFT, theme.SUCCESS, theme.SUCCESS_LINE, "#A7F3D0"),
-        "inverse": (theme.NAVY_RAISED, theme.WHITE, theme.NAVY_LINE, "#1E2B47"),
+        "inverse": (theme.SURFACE_ALT, theme.INK, theme.BORDER, theme.BORDER_STRONG),
     }
 
     def __init__(self, **kwargs) -> None:
@@ -861,9 +861,9 @@ class NavItem(ButtonBehavior, BoxLayout):
         kwargs.setdefault("spacing", dp(10))
         super().__init__(**kwargs)
         self._icon = Icon(name=self.icon_name, size_hint=(None, None), size=(dp(18), dp(18)),
-                          color=hx(theme.ON_DARK_MUTED), stroke=2.0)
+                          color=hx(theme.MUTED), stroke=2.0)
         self.add_widget(vcenter(self._icon))
-        self._label = text(self.label, size=theme.SIZE_BASE, color=theme.ON_DARK_MUTED)
+        self._label = text(self.label, size=theme.SIZE_BASE, color=theme.MUTED)
         self.add_widget(self._label)
         self._badge = Label(text=self.badge_text, font_size=dp(10), bold=True,
                             color=hx(theme.WHITE), size_hint=(None, None), size=(dp(0), dp(18)))
@@ -885,7 +885,7 @@ class NavItem(ButtonBehavior, BoxLayout):
 
     def _sync(self, *_args) -> None:
         active = self.active
-        bg = theme.NAVY_RAISED if active else (theme.NAVY_RAISED if self.state == "down" else theme.NAVY)
+        bg = theme.PRIMARY_SOFT if (active or self.state == "down") else theme.SURFACE
         self._bg_color.rgba = hx(bg, 1.0 if (active or self.state == "down") else 0.0)
         self._bg_rect.pos = self.pos
         self._bg_rect.size = self.size
@@ -893,9 +893,9 @@ class NavItem(ButtonBehavior, BoxLayout):
         self._bar_color.rgba = hx(theme.PRIMARY, 1.0 if active else 0.0)
         self._bar.pos = (self.x - dp(1), self.y + dp(9))
         self._bar.size = (dp(3), self.height - dp(18))
-        self._label.color = hx(theme.WHITE if active else theme.ON_DARK_MUTED)
+        self._label.color = hx(theme.PRIMARY if active else theme.MUTED)
         self._label.bold = active
-        self._icon.color = hx(theme.WHITE if active else theme.ON_DARK_MUTED)
+        self._icon.color = hx(theme.PRIMARY if active else theme.MUTED)
         self._badge.color = hx(theme.WHITE, 1.0 if self.badge_text else 0.0)
 
 
@@ -908,10 +908,12 @@ class Sidebar(BoxLayout):
         kwargs.setdefault("padding", (dp(12), dp(20), dp(12), dp(16)))
         kwargs.setdefault("spacing", dp(4))
         super().__init__(**kwargs)
-        self.bg = theme.NAVY
+        self.bg = theme.SURFACE
         with self.canvas.before:
-            self._bg_color = Color(*hx(theme.NAVY))
+            self._bg_color = Color(*hx(theme.SURFACE))
             self._bg_rect = RoundedRectangle()
+            self._side_color = Color(*hx(theme.BORDER))
+            self._side = Line(width=1)
         self.bind(pos=self._sync, size=self._sync)
 
         self._on_select = on_select
@@ -929,13 +931,13 @@ class Sidebar(BoxLayout):
         mark.add_widget(Label(text="AUB", font_size=dp(11), bold=True, color=hx(theme.WHITE)))
         brand_box.add_widget(mark)
         brand_text = BoxLayout(orientation="vertical", spacing=0)
-        brand_text.add_widget(text(brand, size=theme.SIZE_MD, color=theme.WHITE, bold=True))
-        brand_text.add_widget(text("Class Routine Manager", size=theme.SIZE_XS, color=theme.ON_DARK_MUTED))
+        brand_text.add_widget(text(brand, size=theme.SIZE_MD, color=theme.INK, bold=True))
+        brand_text.add_widget(text("Class Routine Manager", size=theme.SIZE_XS, color=theme.MUTED))
         brand_box.add_widget(brand_text)
         self.add_widget(brand_box)
 
         self.add_widget(VSpace(18))
-        self.add_widget(text(role.upper(), size=dp(9.5), color=hx(theme.ON_DARK_MUTED), bold=True,
+        self.add_widget(text(role.upper(), size=dp(9.5), color=hx(theme.FAINT), bold=True,
                              size_hint_y=None, height=dp(18), padding=(dp(10), 0)))
         self.add_widget(VSpace(6))
 
@@ -949,7 +951,7 @@ class Sidebar(BoxLayout):
         self.add_widget(Widget())
 
         self.footer = BoxLayout(orientation="vertical", size_hint_y=None, spacing=dp(8))
-        self._footer_note = text("", size=dp(9.5), color=hx(theme.ON_DARK_MUTED), halign="left")
+        self._footer_note = text("", size=dp(9.5), color=hx(theme.MUTED), halign="left")
         self.footer.add_widget(self._footer_note)
         self.add_widget(self.footer)
         self.bind(pos=self._sync, size=self._sync)
@@ -968,6 +970,8 @@ class Sidebar(BoxLayout):
     def _sync(self, *_args) -> None:
         self._bg_rect.pos = self.pos
         self._bg_rect.size = self.size
+        self._side.points = [self.right, self.y, self.right, self.top]
+        self._side_color.rgba = hx(theme.BORDER)
 
 
 class CompactSelect(ButtonBehaviorBox):

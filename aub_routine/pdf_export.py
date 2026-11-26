@@ -184,7 +184,9 @@ class RoutinePDF(FPDF):
         return y + height
 
     # ------------------------------------------------------------------ chrome
-    def draw_header(self, title: str, subtitle: str, meta_right: str) -> float:
+    def draw_header(self, title: str, subtitle: str, meta_right: str,
+                    department: str = "") -> float:
+        dept_line = department or config.DEPARTMENT
         page_w = self.w - 28
         self.set_fill_color(*NAVY)
         self.rect(14, 12, page_w, 28, style="F", round_corners=True, corner_radius=3)
@@ -199,10 +201,10 @@ class RoutinePDF(FPDF):
 
         self.write_line(44, 17.6, 140, config.UNIVERSITY, size=12.5, bold=True, color=WHITE,
                         line=6.2)
-        self.write_line(44, 24.2, 140, config.DEPARTMENT, size=7.6, color=(203, 213, 225),
+        self.write_line(44, 24.2, 140, dept_line, size=7.6, color=(203, 213, 225),
                         line=4.2)
-        self.write_line(44, 29.0, 140, "CSE Routine Management System", size=6.8, color=(148, 163, 184),
-                        line=3.6)
+        self.write_line(44, 29.0, 140, "Class Routine Management System", size=6.8,
+                        color=(148, 163, 184), line=3.6)
 
         # right-hand document title
         self.set_font(self.font_family, "B", 13)
@@ -226,7 +228,9 @@ class RoutinePDF(FPDF):
         self.set_font(self.font_family, "", 6.6)
         self.set_text_color(*FAINT)
         self.set_xy(14, self.h - 11.5)
-        self.cell(120, 4, f"AUB CSE · {label} · generated {datetime.now():%d %b %Y, %I:%M %p}", align="L")
+        dept = getattr(self, "_footer_dept", "CSE")
+        self.cell(120, 4, f"AUB {dept} · {label} · generated {datetime.now():%d %b %Y, %I:%M %p}",
+                  align="L")
         self.set_xy(self.w - 14 - 60, self.h - 11.5)
         self.cell(60, 4, f"Page {self.page_no()} of {{nb}}", align="R")
 
@@ -237,8 +241,31 @@ class RoutinePDF(FPDF):
 
 
 # --------------------------------------------------------------------------- exports
-def _class_sessions(service: RoutineService, section: str) -> list[Session]:
+def _dept_scope(service: RoutineService, department_id: str | None) -> set[str] | None:
+    """Course codes belonging to a department; None means all departments."""
+    if not department_id:
+        return None
+    return {c.course_code.upper() for c in service.courses_for_department(department_id)}
+
+
+def _dept_label(service: RoutineService, department_id: str | None) -> str:
+    dept = service.department(department_id) if department_id else None
+    if not dept:
+        return ""
+    return f"{dept.code} — {dept.name}"
+
+
+def _dept_code(service: RoutineService, department_id: str | None) -> str:
+    dept = service.department(department_id) if department_id else None
+    return dept.code if dept else "CSE"
+
+
+def _class_sessions(service: RoutineService, section: str,
+                    department_id: str | None = None) -> list[Session]:
+    scoped = _dept_scope(service, department_id)
     sessions = service.sessions_for_section(section)
+    if scoped is not None:
+        sessions = [s for s in sessions if s.course_code.upper() in scoped]
     return [s for s in sessions if s.day in DAYS]
 
 
@@ -246,21 +273,24 @@ def build_class_routine(
     service: RoutineService,
     *,
     section: str = "All",
+    department_id: str | None = None,
     output_dir: Path | None = None,
 ) -> ExportResult:
-    sessions = _class_sessions(service, section)
+    sessions = _class_sessions(service, section, department_id)
     pdf = RoutinePDF(orientation="landscape")
+    pdf._footer_dept = _dept_code(service, department_id)
     pdf.alias_nb_pages()
     pdf.add_page()
 
     semester = service.semester()
     section_label = "All sections" if section in ("All", "", None) else f"Section {section}"
     right_meta = f"{semester} · {len(sessions)} weekly classes"
-    pdf.draw_header("Class Routine", section_label, right_meta)
+    pdf.draw_header("Class Routine", section_label, right_meta,
+                    department=_dept_label(service, department_id))
 
     # ---------------------------------------------------------------- meta row
     y = 44.5
-    pdf.write_line(14, y, 150, f"Weekly schedule · Sunday to Thursday · {len(TIME_SLOTS)} slots per day",
+    pdf.write_line(14, y, 150, f"Weekly schedule · Sunday to Friday · {len(TIME_SLOTS)} slots per day",
                    size=7.6, color=MUTED, line=4.6)
     stamp = datetime.now().strftime("%d %b %Y · %I:%M %p").replace(" 0", " ")
     pdf.write_line(pdf.w - 14 - 130, y, 130, f"Generated {stamp}", size=7.6, color=MUTED,
@@ -403,16 +433,22 @@ def build_test_routine(
     service: RoutineService,
     *,
     section: str = "All",
+    department_id: str | None = None,
     output_dir: Path | None = None,
 ) -> ExportResult:
-    tests = [t for t in service.tests if section in ("All", "", None) or t.section == section]
+    scoped = _dept_scope(service, department_id)
+    tests = [t for t in service.tests
+             if (section in ("All", "", None) or t.section == section)
+             and (scoped is None or t.course_code.upper() in scoped)]
     pdf = RoutinePDF(orientation="portrait")
+    pdf._footer_dept = _dept_code(service, department_id)
     pdf.alias_nb_pages()
     pdf.add_page()
 
     semester = service.semester()
     section_label = "All sections" if section in ("All", "", None) else f"Section {section}"
-    pdf.draw_header("Test Routine", section_label, f"{semester} · {len(tests)} tests")
+    pdf.draw_header("Test Routine", section_label, f"{semester} · {len(tests)} tests",
+                    department=_dept_label(service, department_id))
 
     # summary chips
     y = 45.0
@@ -600,9 +636,12 @@ def _output_path(output_dir: Path | None, kind: str, section: str) -> Path:
 
 
 def build_all(service: RoutineService, *, section: str = "All",
+              department_id: str | None = None,
               output_dir: Path | None = None) -> list[ExportResult]:
     """Generate both documents (used by the student's "download both" action)."""
     return [
-        build_class_routine(service, section=section, output_dir=output_dir),
-        build_test_routine(service, section=section, output_dir=output_dir),
+        build_class_routine(service, section=section, department_id=department_id,
+                            output_dir=output_dir),
+        build_test_routine(service, section=section, department_id=department_id,
+                           output_dir=output_dir),
     ]

@@ -14,7 +14,7 @@ Built with Python 3, [Kivy](https://kivy.org) 2.3.1 and [fpdf2](https://py-pdf.g
 
 | Role | Capabilities |
 |------|--------------|
-| **Course Coordinator** | Add/edit/delete teachers, rooms and courses · schedule classes on a Sunday–Thursday grid · edit or delete any session · view any teacher's week · live room availability with occupancy state |
+| **Course Coordinator** | Add/edit/delete teachers, rooms and courses · schedule classes on a Sunday–Friday grid · edit or delete any session · view any teacher's week · live room availability with occupancy state · scoped to their department |
 | **Teacher** | Pick a teacher profile · see the personal teaching week · add/edit/delete class tests · view the consolidated test routine (all or only mine) |
 | **Student** | Filter by section · read the weekly class routine · read the test routine · download the class routine, the test routine or both as PDF |
 
@@ -150,9 +150,12 @@ All data lives in `data/` (override with `AUB_DATA_DIR`). Exports go to `exports
 
 | File | Columns |
 |------|---------|
-| `teachers.csv` | `teacher_id, name, designation, email, phone, department` |
+| `departments.csv` | `department_id, code, name, active` |
+| `teachers.csv` | `teacher_id, name, designation, email, phone, department_id` |
 | `rooms.csv` | `room_id, room_code, room_type, capacity, building, floor, status` |
-| `courses.csv` | `course_code, title, credit, semester, department` |
+| `courses.csv` | `course_code, title, credit, semester, department_id` |
+| `roles.csv` | `role_id, name, base_dashboard, permissions, is_builtin` |
+| `users.csv` | `user_id, username, password_hash, role_id, department_id, teacher_id, active, must_change_password, created_at, last_login_at` |
 | `schedules.csv` | `session_id, course_code, teacher_id, room_id, day, start_time, end_time, section, semester` |
 | `tests.csv` | `test_id, course_code, teacher_id, room_id, date, start_time, end_time, test_type, section, semester, notes` |
 
@@ -167,9 +170,9 @@ Notes:
 
 ### Business rules enforced by the service layer
 
-* Classes only run **Sunday–Thursday** in one of six 90-minute slots (08:00 → 18:20).
+* Classes run **Sunday–Friday** in one of six 90-minute slots (08:00 → 18:20); Saturday is the only off day.
 * A teacher cannot be double-booked, and a room cannot host two classes in the same slot.
-* Rooms marked **Maintenance** are excluded from scheduling; tests cannot fall on Friday/Saturday.
+* Rooms marked **Maintenance** are excluded from scheduling; tests may fall on Friday but not Saturday.
 * A test cannot clash with another test in the same room or for the same invigilator on that date.
 * Teachers, rooms and courses that are still referenced cannot be deleted — the dialog explains what
   must be reassigned first.
@@ -267,8 +270,10 @@ The ideas that shaped this implementation:
 
 ## Limitations and next steps
 
-* **Single-user desktop app.** Role dashboards are not authenticated; anyone at the machine can open
-  the coordinator view. Add a PIN/login screen if the app is deployed on a shared PC.
+* **Authenticated, multi-department.** The app launches to a login screen; the first run (or a legacy
+  install being migrated) opens an administrator setup wizard — no default credentials ship. Admins
+  manage users, custom roles and departments from a dedicated dashboard; coordinators are scoped to
+  their department. See `docs/AUTH_AND_ROLES.md`.
 * **Fixed weekly grid.** Six slots per day are assumed; irregular class lengths would need a
   free-form scheduler with drag-and-drop.
 * **No attendance, notifications or ICS export** (a natural next feature: `.ics` calendar files).

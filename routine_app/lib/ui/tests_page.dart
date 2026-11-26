@@ -26,7 +26,7 @@ class TestsPage extends StatelessWidget {
                 style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700),
               ),
             ),
-            if (state.role == Role.coordinator)
+            if (state.isManager)
               TextButton.icon(
                 onPressed: () => _addTest(context),
                 icon: const Icon(Icons.add, size: 18),
@@ -50,7 +50,7 @@ class TestsPage extends StatelessWidget {
             message: state.role == Role.student
                 ? 'Section ${state.section} has no tests on the calendar yet.'
                 : 'Nothing on the test calendar for this view.',
-            action: state.role == Role.coordinator
+            action: state.isManager
                 ? FilledButton.tonal(
                     onPressed: () => _addTest(context),
                     child: const Text('Schedule a test'),
@@ -159,7 +159,7 @@ class _TestCard extends StatelessWidget {
               ],
             ),
           ),
-          if (state.role == Role.coordinator)
+          if (state.isManager)
             IconButton(
               tooltip: 'Delete test',
               onPressed: () async {

@@ -13,7 +13,7 @@ class ManagePage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final canEdit = state.role == Role.coordinator;
+    final canEdit = state.isManager;
 
     return TabBody(
       children: [

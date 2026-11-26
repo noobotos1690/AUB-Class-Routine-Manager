@@ -131,7 +131,7 @@ class ClassTestsPanel(TeacherPanel):
              "value": test.room_id if test else
              (self.service.room_options(active_only=True) or [("", "")])[0][0]},
             {"key": "date", "label": "Date", "required": True, "placeholder": "YYYY-MM-DD",
-             "value": default_date, "hint": "Sunday to Thursday only."},
+             "value": default_date, "hint": "Sunday to Friday only; Saturday is the off day."},
             {"key": "start_time", "label": "Start time", "required": True, "placeholder": "10:00",
              "value": test.start_time if test else "10:00"},
             {"key": "end_time", "label": "End time", "required": True, "placeholder": "11:00",

@@ -7,6 +7,11 @@ compares the delivered Android app against the **new** companion contract
 Classification: Fully supported · Partially supported · Requires user interaction · Restricted by
 Android · Not implemented · Requires Windows-side changes.
 
+> **Routine app note (1.1.0):** `routine_app/` mirrors the desktop data model — a `departments`
+table, `department_id` foreign keys on teachers/courses, sections A/B only and Friday as a
+regular teaching/test day (Saturday remains the off day). Authentication ships in the desktop
+app only this iteration; the Flutter routine app remains unauthenticated by design.
+
 ## 1. Connection and pairing
 
 | Capability | Android | Desktop | Classification |

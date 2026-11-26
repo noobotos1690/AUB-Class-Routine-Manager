@@ -32,8 +32,17 @@ from kivy.uix.modalview import ModalView  # noqa: E402
 from kivy.uix.screenmanager import NoTransition  # noqa: E402
 
 from aub_routine.app import AUBRoutineApp  # noqa: E402
+from aub_routine.services import RoutineService  # noqa: E402
 from aub_routine.storage import DataStore  # noqa: E402
 from aub_routine.ui.modals import FormModal  # noqa: E402
+
+# Pre-seed a test admin so the app boots straight into the login flow.
+_pre = DataStore(DATA)
+_pre.load()
+_pre_svc = RoutineService(_pre)
+if _pre_svc.needs_setup():
+    _pre_svc.setup_admin("admin", "ZebraPass123")
+    _pre.save_all()
 
 app = AUBRoutineApp()
 failures: list[str] = []
@@ -73,6 +82,11 @@ def run_flow() -> None:
     app.sm.transition = NoTransition()
     app.notify = lambda message, **kwargs: messages.append((message, kwargs.get("kind", "")))  # type: ignore[assignment]
 
+    # ------------------------------------------------------------------ login
+    admin = next(u for u in app.service.users if u.username == "admin")
+    app.login(admin)
+    check(app.current_user is admin, "admin login routes to a dashboard")
+
     # ---------------------------------------------------------------- coordinator
     app.show_dashboard("coordinator")
     screen = app.coordinator
@@ -86,7 +100,7 @@ def run_flow() -> None:
     fill(modal, {
         "name": "Test Faculty",
         "designation": "Lecturer",
-        "department": "CSE",
+        "department_id": "D-001",
         "email": "test.faculty@aub.edu.bd",
         "phone": "01700-111222",
     })
@@ -100,7 +114,7 @@ def run_flow() -> None:
     fill(modal, {
         "name": "Test Faculty",
         "designation": "Lecturer",
-        "department": "CSE",
+        "department_id": "D-001",
         "email": "duplicate@aub.edu.bd",
         "phone": "01700-111222",
     })
@@ -163,7 +177,7 @@ def run_flow() -> None:
     modal = find_form()
     fill(modal, {
         "course_code": "CSE 401",
-        "section": "C",
+        "section": "B",
         "test_type": "Quiz",
         "room_id": "R-004",
         "date": "2026-12-07",
@@ -207,7 +221,7 @@ print(f"rows: teachers={len(reloaded.teachers.all())} rooms={len(reloaded.rooms.
       f"sessions={len(reloaded.sessions.all())} tests={len(reloaded.tests.all())} issues={len(issues)}")
 check(any(t.name == "Test Faculty" for t in reloaded.teachers.all()),
       "new teacher persisted to CSV")
-check(len(reloaded.sessions.all()) == 34, "new class persisted to CSV")
+check(len(reloaded.sessions.all()) == 40, "new class persisted to CSV")
 check(any(t.date == "2026-12-07" for t in reloaded.tests.all()), "new test persisted to CSV")
 
 shutil.rmtree(DATA, ignore_errors=True)

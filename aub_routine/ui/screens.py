@@ -16,6 +16,7 @@ from .. import config
 from ..pdf_export import build_all, build_class_routine, build_test_routine, open_in_explorer
 from . import theme
 from .icons import Icon
+from .panels.admin import DepartmentsPanel, RolesPanel, UsersPanel
 from .panels.base import Panel
 from .panels.coordinator import (CoursesPanel, OverviewPanel, RoomStatusPanel, RoomsPanel,
                                  RoutinePanel, TeachersPanel)
@@ -203,6 +204,7 @@ class DashboardScreen(Screen):
     ROLE_TITLE = ""
     SCREEN_NAME = ""
     NAV: list[dict] = []
+    NAV_PERMISSIONS: dict[str, str] = {}  # nav key -> required permission
     PANELS: dict[str, type[Panel]] = {}
 
     def __init__(self, app, **kwargs) -> None:
@@ -210,22 +212,35 @@ class DashboardScreen(Screen):
         super().__init__(**kwargs)
         self.app = app
         self.service = app.service
+        self.department_id = getattr(app.current_user, "department_id", "") or None
         self.current_key: str | None = None
         self.panel: Panel | None = None
+        self._first_key = ""
+        self._ticker = Clock.schedule_interval(self._tick, 30)
+        self._build()
 
+    def _build(self) -> None:
+        self.clear_widgets()
         root = BoxLayout()
         self.add_widget(root)
 
+        nav_items = [
+            (item["key"], item["label"], item["icon"]) for item in self.NAV
+            if self.can(self.NAV_PERMISSIONS.get(item["key"], "view_routine"))
+        ]
+        if not nav_items:
+            nav_items = [(self.NAV[0]["key"], self.NAV[0]["label"], self.NAV[0]["icon"])]
+        self._first_key = nav_items[0][0]
         self.sidebar = Sidebar(
-            brand="AUB CSE",
+            brand="AUB Routine",
             role=self.ROLE_TITLE,
-            items=[(item["key"], item["label"], item["icon"]) for item in self.NAV],
+            items=nav_items,
             on_select=self.show,
         )
         root.add_widget(self.sidebar)
 
         main = BoxLayout(orientation="vertical")
-        first = self.NAV[0]
+        first = next(item for item in self.NAV if item["key"] == self._first_key)
         self.header = PageHeader(first["title"], first["subtitle"])
         main.add_widget(self.header)
         self.body = BoxLayout()
@@ -233,8 +248,17 @@ class DashboardScreen(Screen):
         root.add_widget(main)
 
         self._install_footer()
-        self._ticker = Clock.schedule_interval(self._tick, 30)
-        self.show(first["key"])
+        self.show(self.current_key or self._first_key)
+
+    def apply_theme(self) -> None:
+        """Rebuild every widget so the new palette is picked up."""
+        key = self.current_key
+        self._build()
+        if key:
+            self.show(key)
+
+    def can(self, permission: str) -> bool:
+        return self.service.can(getattr(self.app, "current_user", None), permission)
 
     # ------------------------------------------------------------------- footer
     def _install_footer(self) -> None:
@@ -242,19 +266,34 @@ class DashboardScreen(Screen):
         footer.clear_widgets()
         footer.height = dp(96)
 
-        actions = BoxLayout(size_hint_y=None, height=dp(32), spacing=dp(6))
-        role_button = AppButton(text="Switch role", icon_name="switch", variant="inverse",
-                                small=True, width=dp(198), height=dp(32))
-        role_button.size_hint_y = None
-        role_button.bind(on_release=lambda *_: self.app.show_welcome())
-        actions.add_widget(role_button)
-        footer.add_widget(actions)
+        user = getattr(self.app, "current_user", None)
+        who = user.username if user else ""
+        role_name = ""
+        if user is not None:
+            role = self.service.role(user.role_id)
+            role_name = role.name if role else ""
+        footer.add_widget(text(f"{who} · {role_name}", size=theme.SIZE_XS,
+                               color=theme.ON_DARK_MUTED, halign="left",
+                               size_hint_y=None, height=dp(16)))
 
-        reload_button = AppButton(text="Reload CSV files", icon_name="refresh", variant="inverse",
-                                  small=True, width=dp(198), height=dp(28))
-        reload_button.size_hint_y = None
-        reload_button.bind(on_release=lambda *_: self.app.reload_data())
-        footer.add_widget(reload_button)
+        actions = BoxLayout(size_hint_y=None, height=dp(32), spacing=dp(6))
+        theme_button = AppButton(text=f"Theme: {theme.mode_label()}",
+                                 icon_name="grid", variant="inverse",
+                                 small=True, width=dp(118), height=dp(32))
+        theme_button.size_hint_y = None
+        theme_button.bind(on_release=lambda *_: self.app.cycle_theme())
+        actions.add_widget(theme_button)
+        pw_button = AppButton(text="Password", icon_name="switch", variant="inverse",
+                              small=True, width=dp(96), height=dp(32))
+        pw_button.size_hint_y = None
+        pw_button.bind(on_release=lambda *_: self.app.change_password())
+        actions.add_widget(pw_button)
+        logout_button = AppButton(text="Log out", icon_name="close", variant="inverse",
+                                  small=True, width=dp(96), height=dp(32))
+        logout_button.size_hint_y = None
+        logout_button.bind(on_release=lambda *_: self.app.logout())
+        actions.add_widget(logout_button)
+        footer.add_widget(actions)
 
         footer.add_widget(self.sidebar._footer_note)
         self.sidebar.set_footer_note(f"CSV database · {config.data_dir().name}/")
@@ -288,6 +327,8 @@ class DashboardScreen(Screen):
 class CoordinatorScreen(DashboardScreen):
     ROLE_TITLE = "Course coordinator"
     SCREEN_NAME = "coordinator"
+    NAV_PERMISSIONS = {key: "manage_routine" for key in (
+        "teachers", "rooms", "courses", "routine", "rooms_status")}
     NAV = [
         {"key": "overview", "label": "Overview", "icon": "grid",
          "title": "Coordinator dashboard", "subtitle": "Fall 2026 · Department of CSE"},
@@ -325,6 +366,7 @@ class CoordinatorScreen(DashboardScreen):
 class TeacherScreen(DashboardScreen):
     ROLE_TITLE = "Teacher"
     SCREEN_NAME = "teacher"
+    NAV_PERMISSIONS = {"tests": "manage_routine"}
     NAV = [
         {"key": "schedule", "label": "My schedule", "icon": "calendar",
          "title": "My schedule", "subtitle": "Your teaching week and room allocations"},
@@ -340,8 +382,12 @@ class TeacherScreen(DashboardScreen):
     }
 
     def __init__(self, app, **kwargs) -> None:
+        user = getattr(app, "current_user", None)
         teachers = app.service.teachers
-        self.teacher_id = teachers[0].teacher_id if teachers else ""
+        self.teacher_id = (
+            user.teacher_id if user and user.teacher_id
+            else (teachers[0].teacher_id if teachers else "")
+        )
         super().__init__(app, **kwargs)
 
     def set_teacher(self, teacher_id: str) -> None:
@@ -390,8 +436,8 @@ class StudentScreen(DashboardScreen):
     def _header_actions(self, key: str) -> list[Widget]:
         wrapper = BoxLayout(size_hint=(None, 1), spacing=dp(8))
         wrapper.add_widget(CompactSelect(
-            options=[("All", "All sections"), ("A", "Section A"), ("B", "Section B"),
-                     ("C", "Section C")],
+            options=[("All", "All sections")]
+                    + [(s, f"Section {s}") for s in config.SECTIONS],
             value=self.section,
             placeholder="Section",
             min_width=134,
@@ -408,22 +454,26 @@ class StudentScreen(DashboardScreen):
         both = AppButton(text="Both", variant="secondary", width=dp(70), height=dp(38))
         both.bind(on_release=lambda *_: self.export("both"))
         wrapper.add_widget(both)
-        wrapper.width = dp(134 + 122 + 118 + 70 + 24)
-        return [wrapper]
+        wrapper.width = dp(120 + 122 + 118 + 70 + 24)
+        return [wrapper] if self.can("export_pdf") else []
 
     # -------------------------------------------------------------------- export
     def export(self, kind: str) -> None:
         try:
+            dept = getattr(self, "department_id", None)
             if kind == "class":
-                result = build_class_routine(self.service, section=self.section)
+                result = build_class_routine(self.service, section=self.section,
+                                             department_id=dept)
                 message = f"Class routine PDF saved · {result.filename}"
                 target = result.path
             elif kind == "test":
-                result = build_test_routine(self.service, section=self.section)
+                result = build_test_routine(self.service, section=self.section,
+                                            department_id=dept)
                 message = f"Test routine PDF saved · {result.filename}"
                 target = result.path
             else:
-                results = build_all(self.service, section=self.section)
+                results = build_all(self.service, section=self.section,
+                                    department_id=dept)
                 message = f"2 PDFs saved to {results[0].path.parent.name}/"
                 target = results[0].path.parent
         except Exception as exc:  # noqa: BLE001 - report, never crash the UI
@@ -431,3 +481,26 @@ class StudentScreen(DashboardScreen):
             return
         self.app.notify(message, kind="success", action_label="Open",
                         action=lambda: open_in_explorer(target), duration=9)
+
+
+class AdminScreen(DashboardScreen):
+    ROLE_TITLE = "Administrator"
+    SCREEN_NAME = "admin"
+    NAV_PERMISSIONS = {
+        "users": "manage_users",
+        "roles": "manage_roles",
+        "departments": "manage_departments",
+    }
+    NAV = [
+        {"key": "users", "label": "Users", "icon": "users",
+         "title": "User management", "subtitle": "Accounts, roles and password resets"},
+        {"key": "roles", "label": "Roles", "icon": "grid",
+         "title": "Roles & permissions", "subtitle": "Custom roles built on dashboard shells"},
+        {"key": "departments", "label": "Departments", "icon": "door",
+         "title": "Departments", "subtitle": "Academic units that scope routines and exports"},
+    ]
+    PANELS = {
+        "users": UsersPanel,
+        "roles": RolesPanel,
+        "departments": DepartmentsPanel,
+    }

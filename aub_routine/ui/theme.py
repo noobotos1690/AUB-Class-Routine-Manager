@@ -32,48 +32,173 @@ def rgba(value, alpha: float = 1.0) -> tuple[float, float, float, float]:
     return red, green, blue, alpha
 
 
-# --------------------------------------------------------------------- surfaces
-BG = "#F1F5F9"
-SURFACE = "#FFFFFF"
-SURFACE_ALT = "#F8FAFC"
-SURFACE_SUNKEN = "#F1F5F9"
-BORDER = "#E2E8F0"
-BORDER_STRONG = "#CBD5E1"
+# --------------------------------------------------------------------- palettes
+# Tokens resolve through module __getattr__ so a theme switch swaps every colour
+# without touching widget code; screens rebuild their widgets to pick it up.
 
-# ------------------------------------------------------------------------ text
-INK = "#0F172A"
-TEXT = "#1E293B"
-MUTED = "#475569"
-FAINT = "#66758A"
-ON_DARK_MUTED = "#94A3B8"
-WHITE = "#FFFFFF"
+_LIGHT_TOKENS = {
+    # surfaces
+    "BG": "#F1F5F9",
+    "SURFACE": "#FFFFFF",
+    "SURFACE_ALT": "#F8FAFC",
+    "SURFACE_SUNKEN": "#F1F5F9",
+    "BORDER": "#E2E8F0",
+    "BORDER_STRONG": "#CBD5E1",
+    # text
+    "INK": "#0F172A",
+    "TEXT": "#1E293B",
+    "MUTED": "#475569",
+    "FAINT": "#66758A",
+    "ON_DARK_MUTED": "#94A3B8",
+    "WHITE": "#FFFFFF",
+    # accents
+    "NAVY": "#0B1220",
+    "NAVY_RAISED": "#15203A",
+    "NAVY_LINE": "#24324D",
+    "PRIMARY": "#1D4ED8",
+    "PRIMARY_DARK": "#1E3A8A",
+    "PRIMARY_SOFT": "#EFF6FF",
+    "PRIMARY_LINE": "#BFDBFE",
+    # status
+    "SUCCESS": "#047857",
+    "SUCCESS_SOFT": "#D1FAE5",
+    "SUCCESS_LINE": "#A7F3D0",
+    "WARNING": "#B45309",
+    "WARNING_SOFT": "#FEF3C7",
+    "WARNING_LINE": "#FDE68A",
+    "DANGER": "#B91C1C",
+    "DANGER_SOFT": "#FEE2E2",
+    "DANGER_LINE": "#FECACA",
+}
 
-# --------------------------------------------------------------------- accents
-NAVY = "#0B1220"
-NAVY_RAISED = "#15203A"
-NAVY_LINE = "#24324D"
-PRIMARY = "#1D4ED8"
-PRIMARY_DARK = "#1E3A8A"
-PRIMARY_SOFT = "#EFF6FF"
-PRIMARY_LINE = "#BFDBFE"
+_DARK_TOKENS = {
+    "BG": "#0B1220",
+    "SURFACE": "#111A2E",
+    "SURFACE_ALT": "#16213B",
+    "SURFACE_SUNKEN": "#0B1220",
+    "BORDER": "#24324D",
+    "BORDER_STRONG": "#334155",
+    "INK": "#F1F5F9",
+    "TEXT": "#E2E8F0",
+    "MUTED": "#94A3B8",
+    "FAINT": "#7C8DA6",
+    "ON_DARK_MUTED": "#94A3B8",
+    "WHITE": "#FFFFFF",
+    "NAVY": "#020617",
+    "NAVY_RAISED": "#1E293B",
+    "NAVY_LINE": "#334155",
+    "PRIMARY": "#2563EB",
+    "PRIMARY_DARK": "#1D4ED8",
+    "PRIMARY_SOFT": "#0B1E3F",
+    "PRIMARY_LINE": "#1E3A8A",
+    "SUCCESS": "#10B981",
+    "SUCCESS_SOFT": "#052E22",
+    "SUCCESS_LINE": "#065F46",
+    "WARNING": "#F59E0B",
+    "WARNING_SOFT": "#3B2503",
+    "WARNING_LINE": "#92400E",
+    "DANGER": "#F87171",
+    "DANGER_SOFT": "#3B0F0F",
+    "DANGER_LINE": "#991B1B",
+}
 
-SUCCESS = "#047857"
-SUCCESS_SOFT = "#D1FAE5"
-SUCCESS_LINE = "#A7F3D0"
+_PALETTES = {"light": _LIGHT_TOKENS, "dark": _DARK_TOKENS}
+_MODE_FILE = "theme_mode.txt"
 
-WARNING = "#B45309"
-WARNING_SOFT = "#FEF3C7"
-WARNING_LINE = "#FDE68A"
+_requested_mode = "light"
+_active_palette = _LIGHT_TOKENS
 
-DANGER = "#B91C1C"
-DANGER_SOFT = "#FEE2E2"
-DANGER_LINE = "#FECACA"
+
+def __getattr__(name: str):
+    """Resolve colour tokens against the active palette (PEP 562)."""
+    if name in _active_palette:
+        return _active_palette[name]
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def _system_is_dark() -> bool:
+    """Best-effort OS dark-mode detection (Windows registry; light elsewhere)."""
+    if os.name != "nt":
+        return False
+    try:
+        import winreg
+        with winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER,
+            r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+        ) as key:
+            value, _ = winreg.QueryValueEx(key, "AppsUseLightTheme")
+            return value == 0
+    except OSError:
+        return False
+
+
+def _mode_path():
+    try:
+        from .. import config
+        return config.data_dir() / _MODE_FILE
+    except Exception:  # pragma: no cover
+        return None
+
+
+def current_mode() -> str:
+    """The user-selected mode: ``light``, ``dark`` or ``system``."""
+    return _requested_mode
+
+
+def effective_mode() -> str:
+    if _requested_mode == "system":
+        return "dark" if _system_is_dark() else "light"
+    return _requested_mode
+
+
+def mode_label() -> str:
+    return {"light": "Light", "dark": "Dark", "system": "System"}[_requested_mode]
+
+
+def _apply() -> None:
+    global _active_palette
+    _active_palette = _PALETTES[effective_mode()]
+
+
+def set_mode(mode: str) -> None:
+    """Switch theme and persist the choice. Callers must rebuild the UI."""
+    global _requested_mode
+    if mode not in ("light", "dark", "system"):
+        mode = "light"
+    _requested_mode = mode
+    _apply()
+    path = _mode_path()
+    if path is not None:
+        try:
+            path.write_text(mode + "\n", encoding="utf-8")
+        except OSError:
+            pass
+
+
+def load_saved_mode() -> None:
+    """Restore the persisted mode at startup (defaults to light)."""
+    path = _mode_path()
+    if path is not None and path.exists():
+        try:
+            saved = path.read_text(encoding="utf-8").strip().lower()
+        except OSError:
+            saved = ""
+        if saved in ("light", "dark", "system"):
+            _requested_mode = saved
+    _apply()
+
+
+def cycle_mode() -> str:
+    """light → dark → system → light; returns the new requested mode."""
+    order = ("light", "dark", "system")
+    set_mode(order[(order.index(_requested_mode) + 1) % len(order)])
+    return _requested_mode
+
 
 # section colours used across grids and badges
 SECTION_COLORS: dict[str, tuple[str, str]] = {
     "A": ("#1D4ED8", "#EFF6FF"),
     "B": ("#047857", "#D1FAE5"),
-    "C": ("#B45309", "#FEF3C7"),
 }
 
 # ------------------------------------------------------------------- typography
