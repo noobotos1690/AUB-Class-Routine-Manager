@@ -8,7 +8,20 @@ phone. Google Drive sync copies an encrypted file to Drive after every change, s
 can be opened on any other phone by signing in with an account from the app.
 
 Built with Flutter (Dart) and a small Kotlin platform channel. Package `bd.edu.aub.aub_routine`,
-Android 7.0 (API 24) and newer.
+Android 7.0 (API 24) and newer. Download the APK from
+[Releases](https://github.com/noobotos1690/AUB-Class-Routine-Manager/releases/latest).
+
+---
+
+## Screenshots
+
+Taken on a Pixel 7 with the demo database loaded (dark theme).
+
+| Sign in | Class routine | Test routine |
+|:---:|:---:|:---:|
+| <img src="docs/screenshots/login.png" width="240" alt="Sign-in screen with the AUB logo"> | <img src="docs/screenshots/routine.png" width="240" alt="Monday class routine across departments"> | <img src="docs/screenshots/tests.png" width="240" alt="Test routine grouped by date"> |
+| **Departments and directory** | **Accounts** | **Google Drive sync and data** |
+| <img src="docs/screenshots/manage.png" width="240" alt="Directory with six departments"> | <img src="docs/screenshots/accounts.png" width="240" alt="Account list with roles and status"> | <img src="docs/screenshots/more.png" width="240" alt="About, account, Drive sync and data file tools"> |
 
 ---
 
