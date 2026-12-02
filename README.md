@@ -261,8 +261,10 @@ import of the demo database, sign-in for every role, coordinator limits, adding 
 setting passwords, forced password change, disabled accounts, scheduling clashes, export and
 import of data files, and erase all.
 
-Google Drive backup on the same phone: the database checkpoint, snapshot and encryption (no
-plaintext in the sealed file), wrong password and unknown account refused, the database file
-replaced from a backup and opened afterwards, the daily WorkManager job queued with the Wi-Fi
-constraint and cancelled when switched off, and the Credential Manager sign-in sheet. An upload to
-and download from a real Drive need the Google Cloud setup above and have not been run yet.
+Google Drive backup on the same phone, against a real Drive: Google sign-in and the
+`drive.appdata` consent, "Create backup now?" and the first upload with progress, a second backup
+overwriting the first, "Backup found" with date and size, restore (wrong password refused, right
+one replaces the database and restarts the app, a change made after the backup is gone), and the
+Daily WorkManager job running without UI and uploading (next run 24 hours later). Also checked
+without Drive: no plaintext in the sealed file, unknown accounts refused, `-wal`/`-shm` removed on
+restore, and the schedule cancelled when switched off.

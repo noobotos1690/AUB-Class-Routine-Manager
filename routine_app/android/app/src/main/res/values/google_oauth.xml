@@ -6,5 +6,5 @@
       never put the client secret here. Empty means Google Drive backup is turned off.
       See "Google Drive backup setup" in the README.
     -->
-    <string name="google_web_client_id" translatable="false"></string>
+    <string name="google_web_client_id" translatable="false">350388355710-4j3f6ctm1gfulacvdat7sg89tu7kaa0f.apps.googleusercontent.com</string>
 </resources>
