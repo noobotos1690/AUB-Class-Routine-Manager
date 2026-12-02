@@ -124,19 +124,20 @@ To load it: copy the file to the phone (or to Google Drive), then sign in as an 
 More > Data file > **Import**, or on a fresh install use **Restore from Google Drive** and pick it.
 Import replaces all data on the phone and unlinks Drive sync so a synced copy is not overwritten.
 
-Every demo account uses the password **`AubDemo2026`**. This is demo data, not a secret: erase it
-or import your own data before real use.
+Each demo password is the account's role followed by `123`. These are demo credentials, not
+secrets: erase the demo or import your own data before real use. They are shorter than the app's
+password rule (10 characters with a letter and a digit), which applies to passwords set in the app.
 
-| Username | Role | Department | Notes |
-|----------|------|------------|-------|
-| `admin` | Admin | all | |
-| `cse.coord` | Coordinator | CSE | |
-| `bba.coord` | Coordinator | BBA | |
-| `t.tanvir` | Teacher | CSE | linked to Md. Tanvir Hasan |
-| `t.kamrul` | Teacher | EEE | linked to Dr. Kamrul Hasan |
-| `s.cse` | Student | CSE | |
-| `s.eee` | Student | EEE | must choose a new password at first sign-in |
-| `s.former` | Student | LAW | disabled, cannot sign in or unlock the file |
+| Username | Password | Role | Department | Notes |
+|----------|----------|------|------------|-------|
+| `admin` | `admin123` | Admin | all | |
+| `cse.coord` | `coordinator123` | Coordinator | CSE | |
+| `bba.coord` | `coordinator123` | Coordinator | BBA | |
+| `t.tanvir` | `teacher123` | Teacher | CSE | linked to Md. Tanvir Hasan |
+| `t.kamrul` | `teacher123` | Teacher | EEE | linked to Dr. Kamrul Hasan |
+| `s.cse` | `student123` | Student | CSE | |
+| `s.eee` | `student123` | Student | EEE | must choose a new password at first sign-in |
+| `s.former` | `student123` | Student | LAW | disabled, cannot sign in or unlock the file |
 
 Rebuild it with `dart run tool/make_demo_db.dart` from `routine_app/`. The generator checks the
 data against the app's scheduling rules before sealing it.

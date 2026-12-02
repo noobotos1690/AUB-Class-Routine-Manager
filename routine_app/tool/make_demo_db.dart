@@ -3,15 +3,17 @@
 // Friday classes, all test types, and accounts for every role (one disabled, one that must
 // change its password). Run from routine_app/:  dart run tool/make_demo_db.dart
 //
-// Every demo account uses the password below. It is demo data, not a secret: import the file,
-// sign in, and erase or replace it before real use.
+// Every demo account's password is its role followed by 123 (admin123, coordinator123,
+// teacher123, student123). These are demo credentials, not secrets: import the file, sign in,
+// and erase or replace it before real use. They are shorter than the app's own password rule,
+// which only applies to passwords set inside the app.
 import 'dart:io';
 
 import 'package:aub_routine/data/auth.dart';
 import 'package:aub_routine/data/models.dart';
 import 'package:aub_routine/data/vault.dart';
 
-const String demoPassword = 'AubDemo2026';
+String demoPassword(String role) => '${role}123';
 
 String id(String prefix, int index) => '$prefix-${(index + 1).toString().padLeft(3, '0')}';
 
@@ -121,7 +123,6 @@ void main() {
     ('CSE 303', 'Dr. Shahida Akter', 'C-203', '2027-01-10', '09:00', '10:30', 'Midterm', 'B', 'Processes, threads and scheduling'),
   ];
 
-  final hash = hashPassword(demoPassword);
   // username, role, department code, linked faculty, active, must change password
   final accounts = <(String, String, String, String?, bool, bool)>[
     ('admin', 'admin', '', null, true, false),
@@ -134,6 +135,9 @@ void main() {
     ('s.former', 'student', 'LAW', null, false, false),
   ];
 
+  final hashes = <String, String>{
+    for (final role in accounts.map((a) => a.$2).toSet()) role: hashPassword(demoPassword(role)),
+  };
   final tables = <String, List<Map<String, Object?>>>{
     'departments': [
       for (var i = 0; i < departments.length; i++)
@@ -194,7 +198,7 @@ void main() {
         {
           'user_id': id('U', i),
           'username': accounts[i].$1,
-          'password_hash': hash,
+          'password_hash': hashes[accounts[i].$2],
           'role': accounts[i].$2,
           'department_id': accounts[i].$3.isEmpty ? '' : dept(accounts[i].$3),
           'teacher_id': accounts[i].$4 == null ? null : teacherOf(accounts[i].$4!),
@@ -208,8 +212,12 @@ void main() {
   _check(tables);
   final out = File('../demo/AUB_Routine_Demo.aubdb')..createSync(recursive: true);
   out.writeAsStringSync(sealVault(tables, '2026-12-02T00:00:00.000Z', newDataKey()));
-  final opened = unlockVault(out.readAsStringSync(), 'admin', demoPassword)!;
+  final opened = unlockVault(out.readAsStringSync(), 'admin', demoPassword('admin'))!;
   if (opened.tables['sessions']!.length != sessions.length) throw StateError('Round trip failed');
+  if (unlockVault(out.readAsStringSync(), 's.cse', demoPassword('student')) == null ||
+      unlockVault(out.readAsStringSync(), 's.cse', demoPassword('admin')) != null) {
+    throw StateError('Per-role passwords do not unlock as expected');
+  }
   stdout.writeln('Wrote ${out.path}: ${sessions.length} classes, ${tests.length} tests, '
       '${accounts.length} accounts. Friday classes: '
       '${sessions.where((s) => s['day'] == 'Friday').length}.');
