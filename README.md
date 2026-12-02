@@ -122,8 +122,10 @@ Drive backups and `.aubdb` data files (export, import, the demo) use the same ke
 
 ### Google Drive backup setup (one time, in Google Cloud Console)
 
-Google only lets a registered app sign in and use Drive, so backup stays off until these steps
-are done. The app's card says "Google sign-in is not set up in this build yet" until then.
+This is already done for the builds in this repository: they use the Google Cloud project
+`aub-routine`, which is **In production**, so any Google account can sign in and back up. The
+steps below are for setting up your own project (for example after a fork, or with a new signing
+key). Without them the backup card says "Google sign-in is not set up in this build yet".
 
 1. Open [Google Cloud Console](https://console.cloud.google.com/) and create a project (for
    example "AUB Routine"), or pick an existing one.
@@ -131,8 +133,14 @@ are done. The app's card says "Google sign-in is not set up in this build yet" u
 3. **Google Auth Platform** (OAuth consent screen) > **Get started**: app name "AUB Routine",
    your support email, audience **External**, contact email. Under **Data access** add the scope
    `https://www.googleapis.com/auth/drive.appdata`. It is a non-sensitive scope, so Google does not
-   need to review the app. While the app is in **Testing**, add every Google account that will
-   back up under **Audience > Test users**, or press **Publish app** to allow any account.
+   need to review the app (as long as you do not upload a logo). While the app is in **Testing**,
+   only accounts under **Audience > Test users** can sign in, and Google lets their permission
+   expire after 7 days. To allow any account, add an **Application home page** and **privacy
+   policy link** on a domain you control under **Branding**, list that domain under
+   **Authorized domains**, then press **Audience > Publish app**. The `aub-routine` project uses
+   [noobotos1690.github.io/aub-routine-site](https://noobotos1690.github.io/aub-routine-site/)
+   (source in the public repo `noobotos1690/aub-routine-site`). Publishing does not need the Play
+   Store.
 4. **Google Auth Platform > Clients > Create client > Android**: package name
    `bd.edu.aub.aub_routine`, and the SHA-1 of the key that signs the APK. Builds made on the
    current development PC (including the 2.0.0 release) are signed with its debug key:
@@ -154,8 +162,8 @@ are done. The app's card says "Google sign-in is not set up in this build yet" u
 If sign-in comes back as "cancelled" without you cancelling, or logcat shows
 `UNREGISTERED_ON_API_CONSOLE` or `DEVELOPER_ERROR`, the package name or SHA-1 does not match an
 Android client in the same project as the Web client. "Access blocked: this app has not completed
-verification" means the account is not a test user yet. Changes in the console can take a few
-minutes to apply.
+verification" means the app is still in Testing and the account is not a test user. Changes in
+the console can take a few minutes to apply.
 
 ---
 
