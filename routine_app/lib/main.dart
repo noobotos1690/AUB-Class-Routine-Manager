@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'state.dart';
 import 'ui/home.dart';
 import 'ui/login_page.dart';
+import 'data/models.dart';
 import 'ui/theme.dart';
 
 void main() {
@@ -48,16 +49,20 @@ class _AubRoutineAppState extends State<AubRoutineApp> {
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      const Icon(Icons.menu_book_outlined, size: 40),
-                      const SizedBox(height: 12),
-                      Text('Loading routine…', style: Theme.of(context).textTheme.bodyMedium),
+                      const AubLogo(size: 120),
+                      const SizedBox(height: 16),
+                      Text(appName, style: Theme.of(context).textTheme.titleMedium),
                     ],
                   ),
                 ),
               )
-            : _state.currentUser == null
-                ? LoginPage(state: _state)
-                : HomeScreen(state: _state),
+            : _state.needsSetup
+                ? SetupPage(state: _state)
+                : _state.currentUser == null
+                    ? LoginPage(state: _state)
+                    : _state.currentUser!.mustChangePassword
+                        ? ChangePasswordPage(state: _state, forced: true)
+                        : HomeScreen(state: _state),
       ),
     );
   }

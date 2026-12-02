@@ -236,3 +236,18 @@ class ErrorBanner extends StatelessWidget {
     );
   }
 }
+
+/// The AUB crest. The PNG has a white disc, so it reads on light and dark surfaces.
+class AubLogo extends StatelessWidget {
+  const AubLogo({super.key, this.size = 40});
+
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => Image.asset(
+        'assets/aub_logo.png',
+        width: size,
+        height: size,
+        semanticLabel: 'Asian University of Bangladesh logo',
+      );
+}

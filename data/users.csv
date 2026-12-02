@@ -1,5 +1,0 @@
-user_id,username,password_hash,role_id,department_id,teacher_id,active,must_change_password,created_at,last_login_at
-U-001,admin,pbkdf2_sha256$600000$zyvY5OH1rIbUOcWnTvOimw==$Kpzdfnf6dCjSfvT9NS/mB30i0TJM/dbo2m99KtUiEK8=,ROLE-ADMIN,,,true,false,2026-11-26T01:13:19,2026-11-26T01:29:54
-U-002,teacher,pbkdf2_sha256$600000$xFfGyvnpsKk+SQvfxAmhpw==$2HKVFvWjg11dQShDdSEU6ezg49GqwcZ4ek2mjZ0jZAw=,ROLE-TEACHER,D-001,T-003,true,false,2026-11-26T01:13:25,2026-11-26T01:29:55
-U-003,student,pbkdf2_sha256$600000$2niOrz9en19zSFPtPWkJ7g==$tZ0afqRnigcwtlo2MI/mTSIDk/OmvzYIFydZChE7+bU=,ROLE-STUDENT,D-001,,true,false,2026-11-26T01:13:25,2026-11-26T01:29:55
-U-004,coordinator,pbkdf2_sha256$600000$vWok5HqUe3Xk6+ZqRfV1DQ==$JhET5RP+Ee+kjeNvOzEa1vq0PWOsH9pimbmXGUmsv50=,ROLE-COORD,D-001,,true,false,2026-11-26T01:13:25,2026-11-26T01:29:56

@@ -1,10 +1,15 @@
-import 'package:flutter/foundation.dart';
+import 'dart:async';
+import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart' show ThemeMode;
+import 'package:flutter/services.dart';
+import 'package:pointycastle/export.dart' show InvalidCipherTextException;
 
 import 'data/auth.dart';
 import 'data/database.dart';
 import 'data/models.dart';
+import 'data/vault.dart';
 
 enum Role { student, teacher, coordinator, admin }
 
@@ -15,10 +20,62 @@ extension RoleLabel on Role {
         Role.coordinator => 'Coordinator',
         Role.admin => 'Admin',
       };
+
+  /// Roles this role may create, and whose accounts it may manage.
+  List<Role> get creatable => switch (this) {
+        Role.admin => Role.values,
+        Role.coordinator => const <Role>[Role.student, Role.teacher],
+        _ => const <Role>[],
+      };
+}
+
+Role roleOf(String id) =>
+    Role.values.firstWhere((role) => role.name == id, orElse: () => Role.student);
+
+/// File picker, file I/O and PBKDF2 live in MainActivity.kt.
+const MethodChannel _platform = MethodChannel('bd.edu.aub.aub_routine/files');
+
+/// PBKDF2-HMAC-SHA256 on the Android side, off the UI thread. The pure-Dart version
+/// takes about 25 seconds for 600k iterations on a Pixel 7.
+Future<Uint8List> _derive(String password, List<int> salt, int iterations) async =>
+    (await _platform.invokeMethod<Uint8List>('pbkdf2', <String, Object?>{
+      'password': utf8.encode(password),
+      'salt': Uint8List.fromList(salt),
+      'iterations': iterations,
+    }))!;
+
+Future<bool> _verify(String password, String hash) async {
+  if (password.isEmpty) return false;
+  try {
+    final (iterations, salt, _) = parseHash(hash);
+    return digestMatches(hash, await _derive(password, salt, iterations));
+  } catch (_) {
+    return false;
+  }
+}
+
+Future<String> _hash(String password) async {
+  final salt = randomBytes(16);
+  return formatHash(hashIterations, salt, await _derive(password, salt, hashIterations));
+}
+
+Future<VaultContents?> _unlock(String text, String username, String password) async {
+  final slot = vaultSlot(text, username);
+  if (slot == null || password.isEmpty) return null;
+  return unlockVaultWithDigest(text, username, await _derive(password, slot.$2, slot.$1));
+}
+
+/// A data file chosen in the Android file picker (Google Drive or local storage).
+class PickedFile {
+  const PickedFile(this.uri, this.name, this.text);
+
+  final String uri;
+  final String name;
+  final String text;
 }
 
 /// Owns the in-memory copy of the SQLite data and all business rules.
-/// Lists stay small (a department timetable), so a full reload after each write is
+/// Lists stay small (a university timetable), so a full reload after each write is
 /// simpler and safer than incremental patching.
 class RoutineState extends ChangeNotifier {
   final AppDatabase _db = AppDatabase.instance;
@@ -30,13 +87,27 @@ class RoutineState extends ChangeNotifier {
   String section = 'A';
   String selectedDay = 'Sunday';
   String? teacherId;
+
+  /// Department every tab is filtered to; null shows all departments.
+  String? deptId;
   String? databasePath;
 
+  String? syncUri;
+  String? syncName;
+  String syncStatus = '';
+  bool syncing = false;
+  Future<void> _syncQueue = Future<void>.value();
+
+  List<Department> departments = <Department>[];
+  List<AppUser> users = <AppUser>[];
   List<Teacher> teachers = <Teacher>[];
   List<Room> rooms = <Room>[];
   List<Course> courses = <Course>[];
   List<Session> sessions = <Session>[];
   List<ClassTest> tests = <ClassTest>[];
+
+  /// No accounts yet: show the first-run setup instead of the login screen.
+  bool get needsSetup => users.isEmpty;
 
   Future<void> init() async {
     final saved = await _db.setting('theme_mode');
@@ -45,6 +116,11 @@ class RoutineState extends ChangeNotifier {
       'dark' => ThemeMode.dark,
       _ => ThemeMode.system,
     };
+    final uri = await _db.setting('sync_uri');
+    if (uri != null && uri.isNotEmpty) {
+      syncUri = uri;
+      syncName = await _db.setting('sync_name');
+    }
     await reload();
     databasePath = await _db.databasePath();
     notifyListeners();
@@ -54,49 +130,224 @@ class RoutineState extends ChangeNotifier {
 
   Future<String?> login(String username, String password) async {
     final user = await _db.userByName(username);
-    if (user == null || !user.active || !verifyPassword(password, user.passwordHash)) {
+    if (user == null || !user.active || !await _verify(password, user.passwordHash)) {
       return 'Invalid username or password.';
     }
     await _db.touchLogin(user.id);
-    currentUser = user;
-    role = _roleFor(user.role);
-    if (user.teacherId != null) teacherId = user.teacherId;
-    notifyListeners();
+    _signIn(user);
+    if (syncUri != null) unawaited(syncNow());
     return null;
   }
 
-  Future<void> logout() async {
+  void _signIn(AppUser user) {
+    currentUser = user;
+    role = roleOf(user.role);
+    teacherId = user.teacherId ?? teacherId;
+    deptId = user.departmentId.isEmpty ? null : user.departmentId;
+    notifyListeners();
+  }
+
+  void logout() {
     currentUser = null;
     notifyListeners();
   }
 
-  Future<String?> changePassword(
-      AppUser user, String current, String next, String confirm) async {
-    if (!verifyPassword(current, user.passwordHash)) return 'Current password is incorrect.';
+  /// Creates the first admin on an empty device.
+  Future<String?> setup(String username, String password, String confirm) async {
+    if (!needsSetup) return 'This device is already set up.';
+    final name = username.trim();
+    final problem = _usernameProblem(name) ?? _passwordProblem(name, password, confirm);
+    if (problem != null) return problem;
+    await _db.put('users', <String, Object?>{
+      'user_id': 'U-001',
+      'username': name,
+      'password_hash': await _hash(password),
+      'role': Role.admin.name,
+      'department_id': '',
+      'teacher_id': null,
+      'active': 1,
+      'must_change_password': 0,
+    });
+    await _changed();
+    _signIn(users.first);
+    return null;
+  }
+
+  Future<String?> changeOwnPassword(String current, String next, String confirm) async {
+    final user = currentUser;
+    if (user == null) return 'Sign in first.';
+    if (!await _verify(current, user.passwordHash)) return 'Current password is incorrect.';
+    if (current == next) return 'Choose a password different from the current one.';
+    final problem = _passwordProblem(user.username, next, confirm);
+    if (problem != null) return problem;
+    await _db.updateUser(user.id, <String, Object?>{
+      'password_hash': await _hash(next),
+      'must_change_password': 0,
+    });
+    await _changed();
+    return null;
+  }
+
+  String? _passwordProblem(String username, String next, String confirm) {
     if (next.length < 10 ||
         !RegExp(r'[A-Za-z]').hasMatch(next) ||
         !RegExp(r'\d').hasMatch(next)) {
       return 'Password must be at least 10 characters with a letter and a digit.';
     }
-    if (next.toLowerCase().contains(user.username.toLowerCase())) {
+    if (username.isNotEmpty && next.toLowerCase().contains(username.toLowerCase())) {
       return 'Password must not contain the username.';
     }
     if (next != confirm) return 'Passwords do not match.';
-    await _db.changePassword(user.id, hashPassword(next));
-    currentUser = await _db.userByName(user.username);
-    notifyListeners();
+    return null;
+  }
+
+  String? _usernameProblem(String name) {
+    if (!RegExp(r'^[A-Za-z0-9._-]{3,32}$').hasMatch(name)) {
+      return 'Username must be 3 to 32 letters, digits, dots, dashes or underscores.';
+    }
+    if (users.any((user) => user.username.toLowerCase() == name.toLowerCase())) {
+      return 'That username is already taken.';
+    }
     return null;
   }
 
   /// Admin and coordinator share the manage dashboards.
   bool get isManager => role == Role.coordinator || role == Role.admin;
 
-  Role _roleFor(String role) => switch (role) {
-        'teacher' => Role.teacher,
-        'coordinator' => Role.coordinator,
-        'admin' => Role.admin,
-        _ => Role.student,
-      };
+  bool get isAdmin => role == Role.admin;
+
+  // -- accounts -------------------------------------------------------------
+
+  /// Another account this user may edit: a role it can create, and for a coordinator
+  /// only inside its own department. Nobody manages their own account from this list.
+  bool canManage(AppUser user) {
+    final me = currentUser;
+    if (me == null || user.id == me.id) return false;
+    if (!role.creatable.contains(roleOf(user.role))) return false;
+    return isAdmin || user.departmentId == me.departmentId;
+  }
+
+  List<AppUser> get manageableUsers =>
+      users.where((user) => canManage(user) && _inDept(user.departmentId)).toList();
+
+  Future<String?> addUser({
+    required String username,
+    required Role newRole,
+    required String departmentId,
+    String? linkedTeacher,
+    required String password,
+    required String confirm,
+  }) async {
+    if (!role.creatable.contains(newRole)) return 'You cannot create ${newRole.label} accounts.';
+    if (!isAdmin && departmentId != currentUser?.departmentId) {
+      return 'You can only add accounts to your own department.';
+    }
+    if (newRole != Role.admin && department(departmentId) == null) return 'Pick a department.';
+    if (newRole == Role.teacher && teacher(linkedTeacher ?? '') == null) {
+      return 'Link the account to a faculty member.';
+    }
+    final name = username.trim();
+    final problem = _usernameProblem(name) ?? _passwordProblem(name, password, confirm);
+    if (problem != null) return problem;
+    await _db.put('users', <String, Object?>{
+      'user_id': _nextId('U', users.map((user) => user.id)),
+      'username': name,
+      'password_hash': await _hash(password),
+      'role': newRole.name,
+      'department_id': departmentId,
+      'teacher_id': newRole == Role.teacher ? linkedTeacher : null,
+      'active': 1,
+      'must_change_password': 1,
+    });
+    await _changed();
+    return null;
+  }
+
+  /// Sets a new password without ever showing the old one. The user must pick their own
+  /// password at the next sign-in, so the person who set it does not keep knowing it.
+  Future<String?> setUserPassword(AppUser user, String next, String confirm) async {
+    if (!canManage(user)) return 'You cannot change this account.';
+    final problem = _passwordProblem(user.username, next, confirm);
+    if (problem != null) return problem;
+    await _db.updateUser(user.id, <String, Object?>{
+      'password_hash': await _hash(next),
+      'must_change_password': 1,
+    });
+    await _changed();
+    return null;
+  }
+
+  Future<String?> setUserActive(AppUser user, bool active) async {
+    if (!canManage(user)) return 'You cannot change this account.';
+    await _db.updateUser(user.id, <String, Object?>{'active': active ? 1 : 0});
+    await _changed();
+    return null;
+  }
+
+  Future<String?> deleteUser(AppUser user) async {
+    if (!canManage(user)) return 'You cannot delete this account.';
+    await _db.remove('users', 'user_id', user.id);
+    await _changed();
+    return null;
+  }
+
+  // -- departments ----------------------------------------------------------
+
+  Department? department(String id) => departments.where((dept) => dept.id == id).firstOrNull;
+
+  String deptCode(String id) => department(id)?.code ?? '';
+
+  String deptOfCourse(String code) => course(code)?.departmentId ?? '';
+
+  /// Departments this user can switch to. Coordinators are locked to their own.
+  List<Department> get selectableDepartments => role == Role.coordinator
+      ? departments.where((dept) => dept.id == currentUser?.departmentId).toList()
+      : departments;
+
+  /// Departments this user may add or change records in.
+  List<Department> get editableDepartments =>
+      departments.where((dept) => _mayEdit(dept.id)).toList();
+
+  void setDepartment(String? id) {
+    deptId = id;
+    notifyListeners();
+  }
+
+  bool _mayEdit(String departmentId) =>
+      isAdmin || (role == Role.coordinator && departmentId == currentUser?.departmentId);
+
+  bool _inDept(String departmentId) => deptId == null || departmentId == deptId;
+
+  Future<String?> addDepartment(String code, String name) async {
+    if (!isAdmin) return 'Only an admin can add departments.';
+    final cleanCode = code.trim().toUpperCase();
+    final cleanName = name.trim();
+    if (cleanCode.isEmpty || cleanName.isEmpty) return 'Enter the department code and name.';
+    if (departments.any((dept) => dept.code == cleanCode)) return 'That department already exists.';
+    await _db.put('departments', <String, Object?>{
+      'department_id': _nextId('D', departments.map((dept) => dept.id)),
+      'code': cleanCode,
+      'name': cleanName,
+      'active': 1,
+    });
+    await _changed();
+    return null;
+  }
+
+  Future<String?> deleteDepartment(String id) async {
+    if (!isAdmin) return 'Only an admin can delete departments.';
+    final faculty = teachers.where((entry) => entry.departmentId == id).length;
+    final courseCount = courses.where((entry) => entry.departmentId == id).length;
+    final accounts = users.where((entry) => entry.departmentId == id).length;
+    if (faculty + courseCount + accounts > 0) {
+      return 'Still used by $faculty faculty, $courseCount course${courseCount == 1 ? '' : 's'} '
+          'and $accounts account${accounts == 1 ? '' : 's'}. Move or delete them first.';
+    }
+    await _db.remove('departments', 'department_id', id);
+    if (deptId == id) deptId = null;
+    await _changed();
+    return null;
+  }
 
   // -- theme ---------------------------------------------------------------
 
@@ -121,38 +372,32 @@ class RoutineState extends ChangeNotifier {
       };
 
   Future<void> reload() async {
+    departments = await _db.departments();
+    users = await _db.users();
     teachers = await _db.teachers();
     rooms = await _db.rooms();
     courses = await _db.courses();
     sessions = await _db.sessions();
     tests = await _db.tests();
     teacherId ??= teachers.isEmpty ? null : teachers.first.id;
+    // A sync or an admin may have changed or removed the signed-in account.
+    final me = currentUser;
+    if (me != null) {
+      currentUser = users.where((user) => user.id == me.id && user.active).firstOrNull;
+      if (currentUser != null) role = roleOf(currentUser!.role);
+    }
     loading = false;
     notifyListeners();
   }
 
   // -- lookups ------------------------------------------------------------
 
-  Teacher? teacher(String id) {
-    for (final entry in teachers) {
-      if (entry.id == id) return entry;
-    }
-    return null;
-  }
+  Teacher? teacher(String id) => teachers.where((entry) => entry.id == id).firstOrNull;
 
-  Room? room(String id) {
-    for (final entry in rooms) {
-      if (entry.id == id) return entry;
-    }
-    return null;
-  }
+  Room? room(String id) => rooms.where((entry) => entry.id == id).firstOrNull;
 
-  Course? course(String code) {
-    for (final entry in courses) {
-      if (entry.code.toUpperCase() == code.toUpperCase()) return entry;
-    }
-    return null;
-  }
+  Course? course(String code) =>
+      courses.where((entry) => entry.code.toUpperCase() == code.toUpperCase()).firstOrNull;
 
   String teacherName(String id) => teacher(id)?.name ?? id;
   String roomCode(String id) => room(id)?.code ?? id;
@@ -160,12 +405,17 @@ class RoutineState extends ChangeNotifier {
 
   List<Room> get activeRooms => rooms.where((room) => room.isActive).toList();
 
-  // -- filtering ----------------------------------------------------------
+  List<Teacher> get visibleTeachers =>
+      teachers.where((entry) => _inDept(entry.departmentId)).toList();
 
-  void setRole(Role value) {
-    role = value;
-    notifyListeners();
-  }
+  List<Course> get visibleCourses =>
+      courses.where((entry) => _inDept(entry.departmentId)).toList();
+
+  /// Courses in the current department filter that this user may schedule.
+  List<Course> get schedulableCourses =>
+      visibleCourses.where((entry) => _mayEdit(entry.departmentId)).toList();
+
+  // -- filtering ----------------------------------------------------------
 
   void setSection(String value) {
     section = value;
@@ -182,34 +432,28 @@ class RoutineState extends ChangeNotifier {
     notifyListeners();
   }
 
-  List<Session> get visibleSessions {
-    final filtered = sessions.where((session) {
-      return switch (role) {
-        Role.student => session.section == section,
-        Role.teacher => session.teacherId == teacherId,
-        Role.coordinator || Role.admin => true,
+  bool _visible(String teacher, String sectionCode, String courseCode) => switch (role) {
+        Role.teacher => teacher == teacherId,
+        Role.student => sectionCode == section && _inDept(deptOfCourse(courseCode)),
+        Role.coordinator || Role.admin => _inDept(deptOfCourse(courseCode)),
       };
-    }).toList()
+
+  List<Session> get visibleSessions {
+    return sessions
+        .where((session) => _visible(session.teacherId, session.section, session.courseCode))
+        .toList()
       ..sort((a, b) => minutesOf(a.startTime).compareTo(minutesOf(b.startTime)));
-    return filtered;
   }
 
   List<Session> sessionsOn(String day) =>
       visibleSessions.where((session) => session.day == day).toList();
 
   List<ClassTest> get visibleTests {
-    final filtered = tests.where((test) {
-      return switch (role) {
-        Role.student => test.section == section,
-        Role.teacher => test.teacherId == teacherId,
-        Role.coordinator || Role.admin => true,
-      };
-    }).toList()
+    return tests.where((test) => _visible(test.teacherId, test.section, test.courseCode)).toList()
       ..sort((a, b) {
         final byDate = a.date.compareTo(b.date);
         return byDate != 0 ? byDate : minutesOf(a.startTime).compareTo(minutesOf(b.startTime));
       });
-    return filtered;
   }
 
   // -- scheduling ---------------------------------------------------------
@@ -224,8 +468,12 @@ class RoutineState extends ChangeNotifier {
   }) async {
     final (start, end) = timeSlots[slot];
     final targetRoom = room(roomId);
-    if (course(courseCode) == null) return 'Pick a course.';
-    if (teacher(assignedTeacher) == null) return 'Pick a teacher.';
+    final targetCourse = course(courseCode);
+    if (targetCourse == null) return 'Pick a course.';
+    if (!_mayEdit(targetCourse.departmentId)) {
+      return 'You can only schedule classes for your own department.';
+    }
+    if (teacher(assignedTeacher) == null) return 'Pick a faculty member.';
     if (targetRoom == null) return 'Pick a room.';
     if (!targetRoom.isActive) return '${targetRoom.code} is under maintenance.';
 
@@ -233,19 +481,21 @@ class RoutineState extends ChangeNotifier {
       if (existing.day != day) continue;
       if (!overlaps(existing.startTime, existing.endTime, start, end)) continue;
       if (existing.teacherId == assignedTeacher) {
-        return 'That teacher already has a class in this slot.';
+        return 'That faculty member already has a class in this slot.';
       }
       if (existing.roomId == roomId) {
         return '${targetRoom.code} is already booked in this slot.';
       }
-      if (existing.section == sectionCode) {
-        return 'Section $sectionCode already has a class in this slot.';
+      if (existing.section == sectionCode &&
+          deptOfCourse(existing.courseCode) == targetCourse.departmentId) {
+        return 'Section $sectionCode of ${deptCode(targetCourse.departmentId)} already has a '
+            'class in this slot.';
       }
     }
 
     await _db.insertSession(Session(
       id: _nextId('S', sessions.map((session) => session.id)),
-      courseCode: courseCode,
+      courseCode: targetCourse.code,
       teacherId: assignedTeacher,
       roomId: roomId,
       day: day,
@@ -254,13 +504,13 @@ class RoutineState extends ChangeNotifier {
       section: sectionCode,
       semester: defaultSemester,
     ));
-    await reload();
+    await _changed();
     return null;
   }
 
   Future<void> deleteSession(String id) async {
     await _db.deleteSession(id);
-    await reload();
+    await _changed();
   }
 
   Future<String?> addTest({
@@ -276,9 +526,13 @@ class RoutineState extends ChangeNotifier {
   }) async {
     final parsed = DateTime.tryParse(date);
     if (parsed == null) return 'Pick a valid date.';
-    if (parsed.weekday == 6) return 'Tests cannot be scheduled on Saturday.';
+    if (parsed.weekday == DateTime.saturday) return 'Tests cannot be scheduled on Saturday.';
     if (minutesOf(end) <= minutesOf(start)) return 'The end time must be after the start time.';
-    if (course(courseCode) == null) return 'Pick a course.';
+    final targetCourse = course(courseCode);
+    if (targetCourse == null) return 'Pick a course.';
+    if (!_mayEdit(targetCourse.departmentId)) {
+      return 'You can only schedule tests for your own department.';
+    }
     if (teacher(assignedTeacher) == null) return 'Pick an invigilator.';
     final targetRoom = room(roomId);
     if (targetRoom == null) return 'Pick a room.';
@@ -288,19 +542,21 @@ class RoutineState extends ChangeNotifier {
       if (existing.date != date) continue;
       if (!overlaps(existing.startTime, existing.endTime, start, end)) continue;
       if (existing.teacherId == assignedTeacher) {
-        return 'That teacher is already invigilating at this time.';
+        return 'That faculty member is already invigilating at this time.';
       }
       if (existing.roomId == roomId) {
         return '${targetRoom.code} is already used at this time.';
       }
-      if (existing.section == sectionCode) {
-        return 'Section $sectionCode already has a test at this time.';
+      if (existing.section == sectionCode &&
+          deptOfCourse(existing.courseCode) == targetCourse.departmentId) {
+        return 'Section $sectionCode of ${deptCode(targetCourse.departmentId)} already has a '
+            'test at this time.';
       }
     }
 
     await _db.insertTest(ClassTest(
       id: _nextId('CT', tests.map((test) => test.id)),
-      courseCode: courseCode,
+      courseCode: targetCourse.code,
       teacherId: assignedTeacher,
       roomId: roomId,
       date: date,
@@ -311,13 +567,13 @@ class RoutineState extends ChangeNotifier {
       semester: defaultSemester,
       notes: notes.trim(),
     ));
-    await reload();
+    await _changed();
     return null;
   }
 
   Future<void> deleteTest(String id) async {
     await _db.deleteTest(id);
-    await reload();
+    await _changed();
   }
 
   // -- directory ----------------------------------------------------------
@@ -327,11 +583,14 @@ class RoutineState extends ChangeNotifier {
     required String designation,
     required String email,
     required String phone,
+    required String departmentId,
   }) async {
     final cleanName = name.trim();
-    if (cleanName.isEmpty) return 'Enter the teacher name.';
+    if (cleanName.isEmpty) return 'Enter the faculty member\'s name.';
+    if (department(departmentId) == null) return 'Pick a department.';
+    if (!_mayEdit(departmentId)) return 'You can only add faculty to your own department.';
     if (teachers.any((entry) => entry.name.toLowerCase() == cleanName.toLowerCase())) {
-      return 'A teacher with that name already exists.';
+      return 'A faculty member with that name already exists.';
     }
     if (!email.contains('@') || email.startsWith('@') || email.endsWith('@')) {
       return 'Enter a valid email address.';
@@ -342,21 +601,28 @@ class RoutineState extends ChangeNotifier {
       designation: designation,
       email: email.trim(),
       phone: phone.trim(),
+      departmentId: departmentId,
     ));
-    await reload();
+    await _changed();
     return null;
   }
 
   Future<String?> deleteTeacher(String id) async {
+    final entry = teacher(id);
+    if (entry != null && !_mayEdit(entry.departmentId)) {
+      return 'You can only remove faculty from your own department.';
+    }
     final classes = sessions.where((session) => session.teacherId == id).length;
     final exams = tests.where((test) => test.teacherId == id).length;
     if (classes + exams > 0) {
       return 'Still assigned to $classes class${classes == 1 ? '' : 'es'} and '
           '$exams test${exams == 1 ? '' : 's'}. Reassign them first.';
     }
+    final account = users.where((user) => user.teacherId == id).firstOrNull;
+    if (account != null) return 'Linked to the account ${account.username}. Delete it first.';
     await _db.deleteTeacher(id);
     if (teacherId == id) teacherId = null;
-    await reload();
+    await _changed();
     return null;
   }
 
@@ -383,7 +649,7 @@ class RoutineState extends ChangeNotifier {
       floor: floor.trim(),
       status: status,
     ));
-    await reload();
+    await _changed();
     return null;
   }
 
@@ -395,7 +661,7 @@ class RoutineState extends ChangeNotifier {
           '$exams test${exams == 1 ? '' : 's'}. Move them first.';
     }
     await _db.deleteRoom(id);
-    await reload();
+    await _changed();
     return null;
   }
 
@@ -403,10 +669,13 @@ class RoutineState extends ChangeNotifier {
     required String code,
     required String title,
     required double credit,
+    required String departmentId,
   }) async {
     final cleanCode = code.trim().toUpperCase();
     if (cleanCode.isEmpty) return 'Enter the course code.';
     if (title.trim().isEmpty) return 'Enter the course title.';
+    if (department(departmentId) == null) return 'Pick a department.';
+    if (!_mayEdit(departmentId)) return 'You can only add courses to your own department.';
     if (courses.any((entry) => entry.code.toUpperCase() == cleanCode)) {
       return 'That course already exists.';
     }
@@ -416,12 +685,17 @@ class RoutineState extends ChangeNotifier {
       title: title.trim(),
       credit: credit,
       semester: defaultSemester,
+      departmentId: departmentId,
     ));
-    await reload();
+    await _changed();
     return null;
   }
 
   Future<String?> deleteCourse(String code) async {
+    final entry = course(code);
+    if (entry != null && !_mayEdit(entry.departmentId)) {
+      return 'You can only remove courses from your own department.';
+    }
     final classes = sessions.where((session) => session.courseCode == code).length;
     final exams = tests.where((test) => test.courseCode == code).length;
     if (classes + exams > 0) {
@@ -429,13 +703,21 @@ class RoutineState extends ChangeNotifier {
           '$exams test${exams == 1 ? '' : 's'}. Remove them first.';
     }
     await _db.deleteCourse(code);
-    await reload();
+    await _changed();
     return null;
   }
 
-  Future<void> resetDemoData() async {
-    await _db.reset();
-    await reload();
+  /// Deletes every department, faculty member, room, course, class, test and account
+  /// except the signed-in admin, and unlinks Drive first so the copy there survives.
+  Future<String?> eraseAll() async {
+    final me = currentUser;
+    if (!isAdmin || me == null) return 'Only an admin can erase all data.';
+    await unlinkSync();
+    await _db.wipe(me.id);
+    deptId = null;
+    teacherId = null;
+    await _changed();
+    return null;
   }
 
   String _nextId(String prefix, Iterable<String> ids) {
@@ -445,5 +727,197 @@ class RoutineState extends ChangeNotifier {
       if (value != null && value > highest) highest = value;
     }
     return '$prefix-${(highest + 1).toString().padLeft(3, '0')}';
+  }
+
+  // -- data file and Google Drive sync ---------------------------------------
+
+  /// Every local write lands here: stamp the change, refresh, and push to Drive if linked.
+  Future<void> _changed() async {
+    await _db.setSetting('updated_at', DateTime.now().toUtc().toIso8601String());
+    await reload();
+    if (syncUri != null) unawaited(_sync(_push));
+  }
+
+  Future<Uint8List> _dataKey() async {
+    final saved = await _db.setting('data_key');
+    if (saved != null && saved.isNotEmpty) return base64Decode(saved);
+    final key = newDataKey();
+    await _db.setSetting('data_key', base64Encode(key));
+    return key;
+  }
+
+  Future<String> _sealed() async =>
+      sealVault(await _db.snapshot(), await _db.setting('updated_at') ?? '', await _dataKey());
+
+  Future<String> _read(String uri) async {
+    final bytes = await _platform.invokeMethod<Uint8List>('read', <String, Object?>{'uri': uri});
+    return utf8.decode(bytes ?? Uint8List(0));
+  }
+
+  Future<void> _write(String uri, String text) => _platform
+      .invokeMethod<void>('write', <String, Object?>{'uri': uri, 'bytes': utf8.encode(text)});
+
+  Future<String> _name(String uri) async =>
+      await _platform.invokeMethod<String>('name', <String, Object?>{'uri': uri}) ?? 'data file';
+
+  String _clock() {
+    final now = DateTime.now();
+    return '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
+  }
+
+  /// Runs sync jobs one at a time so two pushes never interleave writes to the same file.
+  Future<void> _sync(Future<String> Function() job) {
+    return _syncQueue = _syncQueue.then((_) async {
+      syncing = true;
+      notifyListeners();
+      try {
+        syncStatus = await job();
+      } on PlatformException catch (error) {
+        syncStatus = 'Sync failed: ${error.message ?? error.code}';
+      } catch (error) {
+        syncStatus = 'Sync failed: $error';
+      }
+      syncing = false;
+      notifyListeners();
+    });
+  }
+
+  Future<String> _push() async {
+    final uri = syncUri;
+    if (uri == null) return '';
+    await _write(uri, await _sealed());
+    return 'Saved to Google Drive at ${_clock()}';
+  }
+
+  /// Last writer wins: the side with the newer change stamp replaces the other.
+  Future<String> _pullOrPush() async {
+    final uri = syncUri;
+    if (uri == null) return 'No sync file linked.';
+    final text = await _read(uri);
+    if (text.trim().isEmpty) return _push();
+    final VaultContents remote;
+    try {
+      remote = openVault(text, await _dataKey());
+    } on InvalidCipherTextException {
+      return 'The Drive file was sealed by a different data set. Open it again with '
+          '"Open existing sync file".';
+    }
+    final local = await _db.setting('updated_at') ?? '';
+    if (remote.updatedAt.compareTo(local) > 0) {
+      await _apply(remote);
+      return 'Updated from Google Drive at ${_clock()}';
+    }
+    if (remote.updatedAt != local) return _push();
+    return 'Up to date at ${_clock()}';
+  }
+
+  Future<void> syncNow() => _sync(_pullOrPush);
+
+  Future<void> _apply(VaultContents contents) async {
+    await _db.restore(contents.tables);
+    await _db.setSetting('updated_at', contents.updatedAt);
+    await _db.setSetting('data_key', base64Encode(contents.dataKey));
+    await reload();
+  }
+
+  Future<void> _link(String uri, String name) async {
+    syncUri = uri;
+    syncName = name;
+    await _db.setSetting('sync_uri', uri);
+    await _db.setSetting('sync_name', name);
+  }
+
+  Future<void> unlinkSync() async {
+    final uri = syncUri;
+    syncUri = null;
+    syncName = null;
+    syncStatus = '';
+    await _db.setSetting('sync_uri', '');
+    await _db.setSetting('sync_name', '');
+    if (uri != null) {
+      try {
+        await _platform.invokeMethod<void>('release', <String, Object?>{'uri': uri});
+      } on PlatformException {
+        // The grant may already be gone; nothing else to clean up.
+      }
+    }
+    notifyListeners();
+  }
+
+  /// Creates a new sync file (pick a Google Drive folder in the picker) and uploads to it.
+  Future<String?> createSyncFile() async {
+    if (!isAdmin) return 'Only an admin can set up Google Drive sync.';
+    try {
+      final uri = await _platform
+          .invokeMethod<String>('create', <String, Object?>{'name': 'AUB Routine sync.aubdb'});
+      if (uri == null) return null;
+      await _link(uri, await _name(uri));
+      await _sync(_push);
+      return syncStatus;
+    } on PlatformException catch (error) {
+      return 'Could not create the file: ${error.message ?? error.code}';
+    }
+  }
+
+  /// Saves a one-off encrypted copy that is not kept in sync.
+  Future<String?> exportData() async {
+    if (!isAdmin) return 'Only an admin can export data.';
+    try {
+      final now = DateTime.now();
+      final stamp = '${now.year}-${now.month.toString().padLeft(2, '0')}-'
+          '${now.day.toString().padLeft(2, '0')}';
+      final uri = await _platform
+          .invokeMethod<String>('create', <String, Object?>{'name': 'AUB Routine $stamp.aubdb'});
+      if (uri == null) return null;
+      await _write(uri, await _sealed());
+      await _platform.invokeMethod<void>('release', <String, Object?>{'uri': uri});
+      return 'Encrypted data file saved.';
+    } on PlatformException catch (error) {
+      return 'Could not save the file: ${error.message ?? error.code}';
+    }
+  }
+
+  Future<PickedFile?> pickDataFile() async {
+    final uri = await _platform.invokeMethod<String>('open');
+    if (uri == null) return null;
+    return PickedFile(uri, await _name(uri), await _read(uri));
+  }
+
+  /// Unlocks [file] with an account stored inside it, replaces all local data with the
+  /// file's contents and signs that account in. With [link] the file becomes the Drive
+  /// sync file; otherwise any existing link is dropped so the import never overwrites it.
+  Future<String?> importData(
+    PickedFile file,
+    String username,
+    String password, {
+    required bool link,
+  }) async {
+    if (!needsSetup && !isAdmin) return 'Only an admin can replace the data on this phone.';
+    final VaultContents? contents;
+    try {
+      contents = await _unlock(file.text, username.trim(), password);
+    } on FormatException catch (error) {
+      return error.message;
+    } catch (error) {
+      return 'Could not read the file: $error';
+    }
+    if (contents == null) return 'Invalid username or password for this file.';
+    if (link) {
+      await _link(file.uri, file.name);
+    } else {
+      await unlinkSync();
+      try {
+        await _platform.invokeMethod<void>('release', <String, Object?>{'uri': file.uri});
+      } on PlatformException {
+        // Not every provider grants a persistable permission; nothing to release then.
+      }
+    }
+    await _apply(contents);
+    final user = await _db.userByName(username);
+    if (user == null) return 'That account is not in the file.';
+    _signIn(user);
+    syncStatus = link ? 'Restored from Google Drive at ${_clock()}' : '';
+    notifyListeners();
+    return null;
   }
 }

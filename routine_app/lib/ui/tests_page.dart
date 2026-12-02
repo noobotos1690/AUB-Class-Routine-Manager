@@ -38,7 +38,7 @@ class TestsPage extends StatelessWidget {
           state.role == Role.student
               ? 'Tests for section ${state.section}'
               : state.role == Role.teacher
-                  ? 'Invigilation for ${state.teacher(state.teacherId ?? '')?.name ?? 'this teacher'}'
+                  ? 'Invigilation for ${state.teacher(state.teacherId ?? '')?.name ?? 'this faculty member'}'
                   : 'All scheduled tests, $defaultSemester',
           style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
         ),
@@ -143,7 +143,7 @@ class _TestCard extends StatelessWidget {
                   style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
                 ),
                 Text(
-                  '${formatTime(test.startTime)} – ${formatTime(test.endTime)} · '
+                  '${formatTime(test.startTime)} to ${formatTime(test.endTime)} · '
                   '${state.roomCode(test.roomId)}',
                   style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
                 ),
@@ -234,8 +234,8 @@ class _AddTestDialogState extends State<_AddTestDialog> {
       initialDate: _date,
       firstDate: DateTime.now().subtract(const Duration(days: 30)),
       lastDate: DateTime.now().add(const Duration(days: 400)),
-      selectableDayPredicate: (day) => day.weekday != DateTime.friday && day.weekday != DateTime.saturday,
-      helpText: 'Test date (Sunday–Thursday)',
+      selectableDayPredicate: (day) => day.weekday != DateTime.saturday,
+      helpText: 'Test date (Saturday is off)',
     );
     if (picked != null) setState(() => _date = picked);
   }
@@ -289,7 +289,7 @@ class _AddTestDialogState extends State<_AddTestDialog> {
                 isExpanded: true,
                 decoration: const InputDecoration(labelText: 'Course'),
                 items: [
-                  for (final course in state.courses)
+                  for (final course in state.schedulableCourses)
                     DropdownMenuItem(value: course.code, child: Text(course.code)),
                 ],
                 onChanged: (value) => setState(() => _course = value),

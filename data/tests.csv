@@ -1,6 +1,0 @@
-test_id,course_code,teacher_id,room_id,date,start_time,end_time,test_type,section,semester,notes
-CT-001,CSE 201,T-003,R-001,2026-11-08,10:00,11:00,Class Test,B,Fall 2026,"Chapter 1-4: Arrays, linked lists, stacks"
-CT-002,CSE 301,T-001,R-002,2026-11-08,14:00,14:45,Quiz,C,Fall 2026,SQL joins and normalization
-CT-003,CSE 305,T-005,R-005,2026-11-09,11:30,12:30,Class Test,C,Fall 2026,OSI model and subnetting
-CT-004,CSE 101,T-004,R-003,2026-11-10,09:00,10:00,Class Test,A,Fall 2026,Number systems and logic gates
-CT-005,CSE 307,T-007,R-003,2026-11-11,15:00,16:30,Midterm,B,Fall 2026,Requirement engineering + UML

@@ -1,8 +1,0 @@
-room_id,room_code,room_type,capacity,building,floor,status
-R-001,C-201,Classroom,45,Main Building,2nd Floor,Active
-R-002,C-202,Classroom,45,Main Building,2nd Floor,Active
-R-003,C-203,Classroom,40,Main Building,2nd Floor,Active
-R-004,C-301,Classroom,50,Main Building,3rd Floor,Active
-R-005,LAB-1,Lab,30,IT Building,1st Floor,Active
-R-006,LAB-2,Lab,30,IT Building,1st Floor,Active
-R-007,LAB-3,Lab,25,IT Building,2nd Floor,Maintenance

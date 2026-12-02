@@ -1,11 +1,21 @@
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
-import 'auth.dart';
 import 'models.dart';
 
-/// Offline SQLite store. The schema mirrors the desktop CSV tables one-to-one, so the
-/// same ids and relationships survive a move between platforms.
+/// Tables carried by the encrypted data file, in restore order.
+const List<String> dataTables = <String>[
+  'departments',
+  'teachers',
+  'rooms',
+  'courses',
+  'sessions',
+  'tests',
+  'users',
+];
+
+/// On-device SQLite store. A fresh install starts empty; the first admin is created on the
+/// setup screen and everything else is added from the app or restored from a data file.
 class AppDatabase {
   AppDatabase._();
 
@@ -21,31 +31,17 @@ class AppDatabase {
     final database = await openDatabase(
       p.join(directory, 'aub_routine.db'),
       version: _version,
-      onCreate: (db, version) async {
-        await _createSchema(db);
-        await _createAuthTables(db);
-        await _seed(db);
-        await _seedUsers(db);
-      },
+      onCreate: (db, version) => _createSchema(db),
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion < 2) {
           await db.execute('''CREATE TABLE IF NOT EXISTS departments(
             department_id TEXT PRIMARY KEY, code TEXT NOT NULL,
             name TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1)''');
           await db.execute("INSERT OR IGNORE INTO departments VALUES('D-001','CSE','Department of Computer Science & Engineering',1)");
-          await db.execute("INSERT OR IGNORE INTO departments VALUES('D-002','EEE','Department of Electrical & Electronic Engineering',1)");
           await db.execute("ALTER TABLE teachers ADD COLUMN department_id TEXT NOT NULL DEFAULT 'D-001'");
           await db.execute("ALTER TABLE courses ADD COLUMN department_id TEXT NOT NULL DEFAULT 'D-001'");
         }
-        if (oldVersion < 3) {
-          await _createAuthTables(db);
-          await _seedUsers(db);
-        }
-        if (oldVersion < 4) {
-          // Rotate the demo credentials and clear the forced-change flag.
-          await db.delete('users');
-          await _seedUsers(db);
-        }
+        if (oldVersion < 3) await _createAuthTables(db);
       },
     );
     _db = database;
@@ -136,20 +132,7 @@ class AppDatabase {
         notes TEXT NOT NULL DEFAULT ''
       )
     ''');
-    await db.execute('''
-      CREATE TABLE users(
-        user_id TEXT PRIMARY KEY,
-        username TEXT NOT NULL UNIQUE,
-        password_hash TEXT NOT NULL,
-        role TEXT NOT NULL,
-        department_id TEXT NOT NULL DEFAULT 'D-001',
-        teacher_id TEXT,
-        active INTEGER NOT NULL DEFAULT 1,
-        must_change_password INTEGER NOT NULL DEFAULT 0,
-        last_login_at TEXT
-      )
-    ''');
-    await db.execute('CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT NOT NULL)');
+    await _createAuthTables(db);
     await db.execute('CREATE INDEX idx_sessions_day ON sessions(day)');
     await db.execute('CREATE INDEX idx_tests_date ON tests(date)');
   }
@@ -159,14 +142,67 @@ class AppDatabase {
     return db.path;
   }
 
-  Future<void> reset() async {
+  /// Every data table as plain rows, for the encrypted data file.
+  Future<Map<String, List<Map<String, Object?>>>> snapshot() async {
+    final db = await _open();
+    return <String, List<Map<String, Object?>>>{
+      for (final table in dataTables) table: await db.query(table),
+    };
+  }
+
+  /// Replaces every data table with [tables]. Runs in one transaction, so a bad file
+  /// leaves the current data untouched.
+  Future<void> restore(Map<String, List<Map<String, Object?>>> tables) async {
     final db = await _open();
     await db.transaction((txn) async {
-      for (final table in <String>['tests', 'sessions', 'courses', 'rooms', 'teachers']) {
+      for (final table in dataTables) {
         await txn.delete(table);
+        for (final row in tables[table] ?? const <Map<String, Object?>>[]) {
+          await txn.insert(table, row);
+        }
       }
-      await _seed(txn);
     });
+  }
+
+  /// Deletes all data except the account [keepUserId], which is detached from any department.
+  Future<void> wipe(String keepUserId) async {
+    final db = await _open();
+    await db.transaction((txn) async {
+      for (final table in dataTables) {
+        await txn.delete(table,
+            where: table == 'users' ? 'user_id != ?' : null,
+            whereArgs: table == 'users' ? <Object?>[keepUserId] : null);
+      }
+      await txn.update('users', <String, Object?>{'department_id': '', 'teacher_id': null});
+    });
+  }
+
+  Future<void> put(String table, Map<String, Object?> row) async {
+    final db = await _open();
+    await db.insert(table, row, conflictAlgorithm: ConflictAlgorithm.replace);
+  }
+
+  Future<void> remove(String table, String keyColumn, String id) async {
+    final db = await _open();
+    await db.delete(table, where: '$keyColumn = ?', whereArgs: <Object?>[id]);
+  }
+
+  Future<void> updateUser(String userId, Map<String, Object?> values) async {
+    final db = await _open();
+    await db.update('users', values, where: 'user_id = ?', whereArgs: <Object?>[userId]);
+  }
+
+  Future<List<Department>> departments() async {
+    final db = await _open();
+    final rows = await db.query('departments', orderBy: 'code');
+    return rows
+        .map((row) => Department(
+              id: row['department_id'] as String,
+              code: row['code'] as String,
+              name: row['name'] as String,
+              active: (row['active'] as int? ?? 1) == 1,
+            ))
+        .toList();
   }
 
   // -- reads -------------------------------------------------------------
@@ -349,161 +385,6 @@ class AppDatabase {
     await db.delete('tests', where: 'test_id = ?', whereArgs: <Object?>[id]);
   }
 
-  // -- seed --------------------------------------------------------------
-
-  Future<void> _seed(DatabaseExecutor db) async {
-    const teacherRows = <(String, String, String, String)>[
-      ('Dr. Md. Rafiqul Islam', 'Professor', 'rafiqul.islam@aub.edu.bd', '01711-240 318'),
-      ('Dr. Shahida Akter', 'Associate Professor', 'shahida.akter@aub.edu.bd', '01812-556 904'),
-      ('Md. Tanvir Hasan', 'Assistant Professor', 'tanvir.hasan@aub.edu.bd', '01911-773 240'),
-      ('Farhana Yasmin', 'Senior Lecturer', 'farhana.yasmin@aub.edu.bd', '01611-908 452'),
-      ('Md. Arif Hossain', 'Lecturer', 'arif.hossain@aub.edu.bd', '01521-330 768'),
-      ('Nusrat Jahan', 'Lecturer', 'nusrat.jahan@aub.edu.bd', '01733-615 204'),
-      ('Dr. Kamrul Hasan', 'Professor', 'kamrul.hasan@aub.edu.bd', '01711-882 517'),
-      ('Sabrina Chowdhury', 'Lecturer', 'sabrina.chowdhury@aub.edu.bd', '01922-447 130'),
-    ];
-    const roomRows = <(String, String, int, String, String, String)>[
-      ('C-201', 'Classroom', 45, 'Main Building', '2nd Floor', 'Active'),
-      ('C-202', 'Classroom', 45, 'Main Building', '2nd Floor', 'Active'),
-      ('C-203', 'Classroom', 40, 'Main Building', '2nd Floor', 'Active'),
-      ('C-301', 'Classroom', 50, 'Main Building', '3rd Floor', 'Active'),
-      ('LAB-1', 'Lab', 30, 'IT Building', '1st Floor', 'Active'),
-      ('LAB-2', 'Lab', 30, 'IT Building', '1st Floor', 'Active'),
-      ('LAB-3', 'Lab', 25, 'IT Building', '2nd Floor', 'Maintenance'),
-    ];
-    const courseRows = <(String, String)>[
-      ('CSE 101', 'Introduction to Computer Science'),
-      ('CSE 102', 'Structured Programming Language'),
-      ('CSE 201', 'Data Structures'),
-      ('CSE 203', 'Object Oriented Programming'),
-      ('CSE 301', 'Database Management Systems'),
-      ('CSE 303', 'Operating Systems'),
-      ('CSE 305', 'Computer Networks'),
-      ('CSE 307', 'Software Engineering'),
-      ('CSE 401', 'Machine Learning'),
-      ('CSE 403', 'Compiler Design'),
-      ('EEE 101', 'Circuit Theory'),
-      ('EEE 201', 'Electronics'),
-      ('EEE 301', 'Signals and Systems'),
-    ];
-    // day, slot index, course, teacher index (0-based), room index, section
-    const grid = <(String, int, String, int, int, String)>[
-      ('Sunday', 0, 'CSE 201', 2, 0, 'B'),
-      ('Sunday', 1, 'CSE 101', 3, 2, 'A'),
-      ('Sunday', 2, 'CSE 305', 4, 3, 'B'),
-      ('Sunday', 3, 'CSE 303', 1, 1, 'B'),
-      ('Sunday', 4, 'CSE 403', 7, 3, 'B'),
-      ('Sunday', 5, 'CSE 102', 5, 4, 'A'),
-      ('Monday', 0, 'CSE 301', 0, 1, 'B'),
-      ('Monday', 1, 'CSE 203', 2, 0, 'B'),
-      ('Monday', 2, 'CSE 307', 6, 2, 'B'),
-      ('Monday', 2, 'CSE 403', 7, 3, 'B'),
-      ('Monday', 3, 'CSE 401', 6, 3, 'B'),
-      ('Monday', 4, 'CSE 101', 3, 2, 'A'),
-      ('Monday', 5, 'CSE 201', 2, 0, 'B'),
-      ('Tuesday', 0, 'CSE 101', 3, 2, 'A'),
-      ('Tuesday', 1, 'CSE 303', 1, 1, 'B'),
-      ('Tuesday', 1, 'CSE 201', 2, 0, 'B'),
-      ('Tuesday', 2, 'CSE 102', 5, 5, 'A'),
-      ('Tuesday', 3, 'CSE 307', 6, 2, 'B'),
-      ('Tuesday', 4, 'CSE 403', 7, 3, 'B'),
-      ('Tuesday', 5, 'CSE 305', 4, 3, 'B'),
-      ('Wednesday', 0, 'CSE 305', 4, 3, 'B'),
-      ('Wednesday', 1, 'CSE 102', 5, 4, 'A'),
-      ('Wednesday', 2, 'CSE 401', 6, 0, 'B'),
-      ('Wednesday', 3, 'CSE 203', 2, 0, 'B'),
-      ('Wednesday', 3, 'CSE 101', 3, 3, 'A'),
-      ('Wednesday', 4, 'CSE 307', 6, 2, 'B'),
-      ('Wednesday', 5, 'CSE 301', 0, 1, 'B'),
-      ('Thursday', 0, 'CSE 203', 2, 5, 'B'),
-      ('Thursday', 1, 'CSE 301', 0, 1, 'B'),
-      ('Thursday', 2, 'CSE 101', 3, 2, 'A'),
-      ('Thursday', 3, 'CSE 305', 4, 4, 'B'),
-      ('Thursday', 4, 'CSE 401', 6, 5, 'B'),
-      ('Thursday', 5, 'CSE 403', 7, 3, 'B'),
-    ];
-
-    final batch = db.batch();
-    batch.insert('departments', <String, Object?>{'department_id': 'D-001', 'code': 'CSE',
-        'name': 'Department of Computer Science & Engineering', 'active': 1});
-    batch.insert('departments', <String, Object?>{'department_id': 'D-002', 'code': 'EEE',
-        'name': 'Department of Electrical & Electronic Engineering', 'active': 1});
-    for (var i = 0; i < teacherRows.length; i++) {
-      final (name, designation, email, phone) = teacherRows[i];
-      batch.insert('teachers', <String, Object?>{
-        'teacher_id': 'T-${(i + 1).toString().padLeft(3, '0')}',
-        'name': name,
-        'designation': designation,
-        'email': email,
-        'phone': phone,
-        'department_id': 'D-001',
-      });
-    }
-    for (var i = 0; i < roomRows.length; i++) {
-      final (code, type, capacity, building, floor, status) = roomRows[i];
-      batch.insert('rooms', <String, Object?>{
-        'room_id': 'R-${(i + 1).toString().padLeft(3, '0')}',
-        'room_code': code,
-        'room_type': type,
-        'capacity': capacity,
-        'building': building,
-        'floor': floor,
-        'status': status,
-      });
-    }
-    for (final (code, title) in courseRows) {
-      batch.insert('courses', <String, Object?>{
-        'course_code': code,
-        'title': title,
-        'credit': 3.0,
-        'semester': defaultSemester,
-        'department_id': code.startsWith('EEE') ? 'D-002' : 'D-001',
-      });
-    }
-    for (var i = 0; i < grid.length; i++) {
-      final (day, slot, course, teacher, room, section) = grid[i];
-      final (start, end) = timeSlots[slot];
-      batch.insert('sessions', <String, Object?>{
-        'session_id': 'S-${(i + 1).toString().padLeft(3, '0')}',
-        'course_code': course,
-        'teacher_id': 'T-${(teacher + 1).toString().padLeft(3, '0')}',
-        'room_id': 'R-${(room + 1).toString().padLeft(3, '0')}',
-        'day': day,
-        'start_time': start,
-        'end_time': end,
-        'section': section,
-        'semester': defaultSemester,
-      });
-    }
-
-    final upcoming = _upcomingSunday();
-    final plans = <(int, String, int, int, String, String, String, String, String)>[
-      (0, 'CSE 201', 2, 0, '10:00', '11:00', 'Class Test', 'B', 'Chapter 1-4: Arrays, linked lists, stacks'),
-      (0, 'CSE 301', 0, 1, '14:00', '14:45', 'Quiz', 'B', 'SQL joins and normalization'),
-      (1, 'CSE 305', 4, 4, '11:30', '12:30', 'Class Test', 'B', 'OSI model and subnetting'),
-      (2, 'CSE 101', 3, 2, '09:00', '10:00', 'Class Test', 'A', 'Number systems and logic gates'),
-      (3, 'CSE 307', 6, 2, '15:00', '16:30', 'Midterm', 'B', 'Requirement engineering + UML'),
-    ];
-    for (var i = 0; i < plans.length; i++) {
-      final (offset, course, teacher, room, start, end, kind, section, notes) = plans[i];
-      final date = upcoming.add(Duration(days: offset));
-      batch.insert('tests', <String, Object?>{
-        'test_id': 'CT-${(i + 1).toString().padLeft(3, '0')}',
-        'course_code': course,
-        'teacher_id': 'T-${(teacher + 1).toString().padLeft(3, '0')}',
-        'room_id': 'R-${(room + 1).toString().padLeft(3, '0')}',
-        'date': _iso(date),
-        'start_time': start,
-        'end_time': end,
-        'test_type': kind,
-        'section': section,
-        'semester': defaultSemester,
-        'notes': notes,
-      });
-    }
-    await batch.commit(noResult: true);
-  }
-
   // -- auth ---------------------------------------------------------------
 
   Future<List<AppUser>> users() async {
@@ -525,13 +406,6 @@ class AppDatabase {
         where: 'user_id = ?', whereArgs: <Object?>[userId]);
   }
 
-  Future<void> changePassword(String userId, String hash) async {
-    final db = await _open();
-    await db.update('users',
-        <String, Object?>{'password_hash': hash, 'must_change_password': 0},
-        where: 'user_id = ?', whereArgs: <Object?>[userId]);
-  }
-
   Future<String?> setting(String key) async {
     final db = await _open();
     final rows = await db.query('settings', where: 'key = ?', whereArgs: <Object?>[key]);
@@ -543,40 +417,4 @@ class AppDatabase {
     await db.insert('settings', <String, Object?>{'key': key, 'value': value},
         conflictAlgorithm: ConflictAlgorithm.replace);
   }
-
-  /// Temporary demo accounts — replace with real credentials before sharing.
-  /// Passwords live only here so they are easy to rotate; nothing ships as a
-  /// "known default" beyond this dev seed.
-  Future<void> _seedUsers(DatabaseExecutor db) async {
-    final existing = await db.query('users', limit: 1);
-    if (existing.isNotEmpty) return;
-    final specs = <(String, String, String, String, String, String)>[
-      ('U-001', 'admin', 'admin123', 'admin', 'D-001', ''),
-      ('U-002', 'teacher', 'teacher123', 'teacher', 'D-001', 'T-003'),
-      ('U-003', 'student', 'student123', 'student', 'D-001', ''),
-    ];
-    final batch = db.batch();
-    for (final (id, username, password, role, dept, teacher) in specs) {
-      batch.insert('users', <String, Object?>{
-        'user_id': id,
-        'username': username,
-        'password_hash': hashPassword(password),
-        'role': role,
-        'department_id': dept,
-        'teacher_id': teacher.isEmpty ? null : teacher,
-        'active': 1,
-        'must_change_password': 1,
-      });
-    }
-    await batch.commit(noResult: true);
-  }
-
-  static DateTime _upcomingSunday() {
-    final today = DateTime.now();
-    final delta = (7 - today.weekday) % 7;
-    return DateTime(today.year, today.month, today.day).add(Duration(days: delta));
-  }
-
-  static String _iso(DateTime date) =>
-      '${date.year.toString().padLeft(4, '0')}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
 }

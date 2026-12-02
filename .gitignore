@@ -1,27 +1,7 @@
-# Virtual environment
-.venv/
-venv/
-
-# Python
-__pycache__/
-*.py[cod]
-*.egg-info/
-
-# Test / screenshot artefacts
-_shots/
-.pytest_cache/
-.ruff_cache/
-
 # OS noise
 .DS_Store
 Thumbs.db
 desktop.ini
-
-# Installer build artefacts
-dist/
-build/
-installer_output/
-*.log
 
 # Dart / Flutter
 .dart_tool/
@@ -33,19 +13,19 @@ android/.gradle/
 android/.kotlin/
 android/local.properties
 **/build/
+*.log
 
 # Build artifacts and archives (rebuild with flutter build apk --release)
 *.apk
+*.aab
 *.zip
 
 # Local agent / tool state
 .freebuff/
-tools/.harness/
 
-# Generated PDF exports
-exports/*.pdf
-
-# Local auth/theme artifacts (never commit credentials)
-data/demo_credentials.txt
-data/migration_report.txt
-data/theme_mode.txt
+# Signing material and Google service credentials (never commit)
+*.jks
+*.keystore
+key.properties
+google-services.json
+client_secret*.json

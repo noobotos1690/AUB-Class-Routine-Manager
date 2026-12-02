@@ -1,10 +1,9 @@
-// Domain types and constants mirroring the desktop application's CSV schema.
+// Domain types and constants shared by the database, the data file and the UI.
 
 const String appName = 'AUB Class Routine Manager';
 const String appShort = 'AUB Routine';
-const String appVersion = '1.1.0';
+const String appVersion = '2.0.0';
 const String university = 'Asian University of Bangladesh';
-const String departmentName = 'Department of Computer Science & Engineering';
 const String defaultSemester = 'Fall 2026';
 
 const List<String> days = <String>[
@@ -53,7 +52,7 @@ class AppUser {
     required this.username,
     required this.passwordHash,
     required this.role,
-    this.departmentId = 'D-001',
+    this.departmentId = '',
     this.teacherId,
     this.active = true,
     this.mustChangePassword = false,
@@ -75,7 +74,7 @@ class AppUser {
         username: row['username'] as String,
         passwordHash: row['password_hash'] as String,
         role: row['role'] as String,
-        departmentId: row['department_id'] as String? ?? 'D-001',
+        departmentId: row['department_id'] as String? ?? '',
         teacherId: row['teacher_id'] as String?,
         active: (row['active'] as int? ?? 1) == 1,
         mustChangePassword: (row['must_change_password'] as int? ?? 0) == 1,
@@ -104,7 +103,7 @@ class Teacher {
     required this.designation,
     required this.email,
     required this.phone,
-    this.departmentId = 'D-001',
+    required this.departmentId,
   });
 
   final String id;
@@ -144,7 +143,7 @@ class Course {
     required this.title,
     required this.credit,
     required this.semester,
-    this.departmentId = 'D-001',
+    required this.departmentId,
   });
 
   final String code;

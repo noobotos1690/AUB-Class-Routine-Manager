@@ -1,9 +1,0 @@
-teacher_id,name,designation,email,phone,department_id
-T-001,Dr. Md. Rafiqul Islam,Professor,rafiqul.islam@aub.edu.bd,01711-240 318,D-001
-T-002,Dr. Shahida Akter,Associate Professor,shahida.akter@aub.edu.bd,01812-556 904,D-001
-T-003,Md. Tanvir Hasan,Assistant Professor,tanvir.hasan@aub.edu.bd,01911-773 240,D-001
-T-004,Farhana Yasmin,Senior Lecturer,farhana.yasmin@aub.edu.bd,01611-908 452,D-001
-T-005,Md. Arif Hossain,Lecturer,arif.hossain@aub.edu.bd,01521-330 768,D-001
-T-006,Nusrat Jahan,Lecturer,nusrat.jahan@aub.edu.bd,01733-615 204,D-001
-T-007,Dr. Kamrul Hasan,Professor,kamrul.hasan@aub.edu.bd,01711-882 517,D-001
-T-008,Sabrina Chowdhury,Lecturer,sabrina.chowdhury@aub.edu.bd,01922-447 130,D-001

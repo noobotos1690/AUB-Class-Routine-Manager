@@ -39,7 +39,7 @@ class RoutinePage extends StatelessWidget {
         if (showTeacherPicker)
           DropdownButtonFormField<String>(
             initialValue: state.teacherId,
-            decoration: const InputDecoration(labelText: 'Teacher'),
+            decoration: const InputDecoration(labelText: 'Faculty member'),
             items: [
               for (final teacher in state.teachers)
                 DropdownMenuItem(value: teacher.id, child: Text(teacher.name)),
@@ -92,7 +92,7 @@ class RoutinePage extends StatelessWidget {
             title: 'No classes on ${dayShort[state.selectedDay]}',
             message: state.role == Role.student
                 ? 'Nothing scheduled for section ${state.section} on this day.'
-                : 'Nothing scheduled for this ${state.role == Role.teacher ? 'teacher' : 'day'}.',
+                : 'Nothing scheduled for this ${state.role == Role.teacher ? 'faculty member' : 'day'}.',
             action: state.isManager
                 ? FilledButton.tonal(
                     onPressed: () => _addClass(context),
@@ -120,8 +120,9 @@ class RoutinePage extends StatelessWidget {
               const SizedBox(width: Insets.md),
               Expanded(
                 child: Text(
-                  'Every change is written to the on-device SQLite database immediately. '
-                  'The app works without a network and keeps all data on this phone.',
+                  state.syncUri == null
+                      ? 'Every change is saved to the database on this phone right away.'
+                      : 'Every change is saved on this phone and copied, encrypted, to Google Drive.',
                   style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
                 ),
               ),
@@ -150,7 +151,7 @@ class RoutinePage extends StatelessWidget {
         title: const Text('Remove this class?'),
         content: Text(
           '${session.courseCode} · Section ${session.section}\n'
-          '${session.day}, ${formatTime(session.startTime)} – ${formatTime(session.endTime)}',
+          '${session.day}, ${formatTime(session.startTime)} to ${formatTime(session.endTime)}',
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
@@ -315,7 +316,7 @@ class _AddSessionDialogState extends State<_AddSessionDialog> {
 
   Future<void> _save() async {
     if (_course == null || _teacher == null || _room == null) {
-      setState(() => _error = 'Choose a course, teacher and room.');
+      setState(() => _error = 'Choose a course, faculty member and room.');
       return;
     }
     setState(() {
@@ -359,7 +360,7 @@ class _AddSessionDialogState extends State<_AddSessionDialog> {
                 isExpanded: true,
                 decoration: const InputDecoration(labelText: 'Course'),
                 items: [
-                  for (final course in state.courses)
+                  for (final course in state.schedulableCourses)
                     DropdownMenuItem(
                       value: course.code,
                       child: Text('${course.code} · ${course.title}', overflow: TextOverflow.ellipsis),
@@ -371,7 +372,7 @@ class _AddSessionDialogState extends State<_AddSessionDialog> {
               DropdownButtonFormField<String>(
                 initialValue: _teacher,
                 isExpanded: true,
-                decoration: const InputDecoration(labelText: 'Teacher'),
+                decoration: const InputDecoration(labelText: 'Faculty member'),
                 items: [
                   for (final teacher in state.teachers)
                     DropdownMenuItem(value: teacher.id, child: Text(teacher.name)),
@@ -430,7 +431,7 @@ class _AddSessionDialogState extends State<_AddSessionDialog> {
                     DropdownMenuItem(
                       value: index,
                       child: Text(
-                        '${formatTime(timeSlots[index].$1)} – ${formatTime(timeSlots[index].$2)}',
+                        '${formatTime(timeSlots[index].$1)} to ${formatTime(timeSlots[index].$2)}',
                       ),
                     ),
                 ],

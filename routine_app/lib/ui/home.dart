@@ -46,14 +46,17 @@ class _HomeScreenState extends State<HomeScreen> {
     final body = IndexedStack(index: _index, children: List.generate(4, _page));
     final scheme = Theme.of(context).colorScheme;
 
+    final state = widget.state;
+    final dept = state.deptId == null ? null : state.department(state.deptId!);
     final appBar = AppBar(
+      leading: const Padding(padding: EdgeInsets.all(8), child: AubLogo()),
       title: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
           const Text(appShort),
           Text(
-            '$defaultSemester · CSE',
+            '$defaultSemester · ${dept?.code ?? 'All departments'}',
             style: Theme.of(context).textTheme.bodySmall?.copyWith(
                   color: scheme.onSurfaceVariant,
                 ),
@@ -61,6 +64,18 @@ class _HomeScreenState extends State<HomeScreen> {
         ],
       ),
       actions: [
+        PopupMenuButton<String>(
+          tooltip: 'Department',
+          icon: const Icon(Icons.apartment_outlined),
+          initialValue: state.deptId ?? '',
+          onSelected: (value) => state.setDepartment(value.isEmpty ? null : value),
+          itemBuilder: (context) => [
+            if (state.role != Role.coordinator)
+              const PopupMenuItem(value: '', child: Text('All departments')),
+            for (final entry in state.selectableDepartments)
+              PopupMenuItem(value: entry.id, child: Text('${entry.code} · ${entry.name}')),
+          ],
+        ),
         IconButton(
           tooltip: 'Theme: ${widget.state.themeLabel} (tap to switch)',
           icon: Icon(switch (widget.state.themeMode) {
@@ -105,9 +120,9 @@ class _HomeScreenState extends State<HomeScreen> {
             NavigationRail(
               selectedIndex: _index,
               onDestinationSelected: (value) => setState(() => _index = value),
-              leading: Padding(
-                padding: const EdgeInsets.symmetric(vertical: Insets.lg),
-                child: Icon(Icons.menu_book_outlined, color: scheme.primary),
+              leading: const Padding(
+                padding: EdgeInsets.symmetric(vertical: Insets.lg),
+                child: AubLogo(size: 48),
               ),
               destinations: [
                 for (final (label, icon, selected) in _destinations)
