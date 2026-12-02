@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../data/models.dart';
 import '../state.dart';
+import 'backup_flow.dart';
 import 'theme.dart';
 
 /// Logo, title and a narrow column for the sign-in style screens.
@@ -218,15 +219,21 @@ class _SetupPageState extends State<SetupPage> {
         Text('Already using the app on another phone?', style: theme.textTheme.titleSmall),
         const SizedBox(height: 6),
         Text(
-          'Open the encrypted sync file from Google Drive (or a data file on this phone) '
-          'and sign in with an account stored in it.',
+          'Sign in with Google to restore your encrypted backup, or import a data file such '
+          'as the demo database. Either way you then sign in with an account stored in it.',
           style: theme.textTheme.bodySmall,
         ),
         const SizedBox(height: 12),
         OutlinedButton.icon(
-          onPressed: _busy ? null : () => openDataFile(context, widget.state, link: true),
+          onPressed: _busy ? null : () => connectGoogleDrive(context, widget.state),
           icon: const Icon(Icons.add_to_drive_outlined),
           label: const Text('Restore from Google Drive'),
+        ),
+        const SizedBox(height: 8),
+        TextButton.icon(
+          onPressed: _busy ? null : () => openDataFile(context, widget.state),
+          icon: const Icon(Icons.file_open_outlined),
+          label: const Text('Import a data file'),
         ),
       ],
     );
@@ -315,8 +322,8 @@ class _ChangePasswordPageState extends State<ChangePasswordPage> {
 }
 
 /// Pick an encrypted data file, unlock it with an account stored inside it and replace the
-/// data on this phone. With [link] the file also becomes the Google Drive sync file.
-Future<void> openDataFile(BuildContext context, RoutineState state, {required bool link}) async {
+/// data on this phone.
+Future<void> openDataFile(BuildContext context, RoutineState state) async {
   final messenger = ScaffoldMessenger.of(context);
   final PickedFile? picked;
   try {
@@ -327,11 +334,31 @@ Future<void> openDataFile(BuildContext context, RoutineState state, {required bo
   }
   if (picked == null || !context.mounted) return;
   final file = picked;
+  final imported = await askCredentials(
+    context,
+    title: 'Unlock data file',
+    subtitle: file.name,
+    message: 'The file is encrypted. Sign in with an account stored in it. '
+        'All data on this phone will be replaced.',
+    submit: (username, password) => state.importData(file, username, password),
+  );
+  if (imported) messenger.showSnackBar(SnackBar(content: Text('Imported ${file.name}')));
+}
+
+/// Asks for a username and password and keeps the dialog open, showing the error, until
+/// [submit] returns null. Returns true on success.
+Future<bool> askCredentials(
+  BuildContext context, {
+  required String title,
+  required String subtitle,
+  required String message,
+  required Future<String?> Function(String username, String password) submit,
+}) async {
   final username = TextEditingController();
   final password = TextEditingController();
   String? error;
   var busy = false;
-  await showDialog<void>(
+  final ok = await showDialog<bool>(
     context: context,
     barrierDismissible: false,
     builder: (context) => StatefulBuilder(
@@ -341,13 +368,10 @@ Future<void> openDataFile(BuildContext context, RoutineState state, {required bo
             busy = true;
             error = null;
           });
-          final problem = await state.importData(file, username.text, password.text, link: link);
+          final problem = await submit(username.text, password.text);
           if (!context.mounted) return;
           if (problem == null) {
-            Navigator.pop(context);
-            messenger.showSnackBar(SnackBar(
-              content: Text(link ? 'Restored and linked to ${file.name}' : 'Imported ${file.name}'),
-            ));
+            Navigator.pop(context, true);
           } else {
             setLocal(() {
               busy = false;
@@ -357,7 +381,7 @@ Future<void> openDataFile(BuildContext context, RoutineState state, {required bo
         }
 
         return AlertDialog(
-          title: const Text('Unlock data file'),
+          title: Text(title),
           content: SizedBox(
             width: 400,
             child: SingleChildScrollView(
@@ -365,13 +389,9 @@ Future<void> openDataFile(BuildContext context, RoutineState state, {required bo
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Text(file.name, style: Theme.of(context).textTheme.titleSmall),
+                  Text(subtitle, style: Theme.of(context).textTheme.titleSmall),
                   const SizedBox(height: 6),
-                  Text(
-                    'The file is encrypted. Sign in with an account stored in it. '
-                    'All data on this phone will be replaced.',
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
+                  Text(message, style: Theme.of(context).textTheme.bodySmall),
                   const SizedBox(height: Insets.md),
                   TextField(
                     controller: username,
@@ -390,7 +410,7 @@ Future<void> openDataFile(BuildContext context, RoutineState state, {required bo
           ),
           actions: [
             TextButton(
-              onPressed: busy ? null : () => Navigator.pop(context),
+              onPressed: busy ? null : () => Navigator.pop(context, false),
               child: const Text('Cancel'),
             ),
             FilledButton(onPressed: busy ? null : unlock, child: _busyLabel(busy, 'Unlock')),
@@ -401,4 +421,5 @@ Future<void> openDataFile(BuildContext context, RoutineState state, {required bo
   );
   username.dispose();
   password.dispose();
+  return ok == true;
 }

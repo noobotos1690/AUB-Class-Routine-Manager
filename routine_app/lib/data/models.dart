@@ -262,3 +262,17 @@ String weekdayOf(String iso) {
     return '';
   }
 }
+
+/// "02 Dec 2026, 14:05" in local time.
+String formatStamp(DateTime when) {
+  final local = when.toLocal();
+  final iso = local.toIso8601String().substring(0, 10);
+  return '${formatDate(iso)}, ${local.hour.toString().padLeft(2, '0')}:'
+      '${local.minute.toString().padLeft(2, '0')}';
+}
+
+String formatSize(int bytes) {
+  if (bytes < 1024) return '$bytes B';
+  if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
+  return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+}

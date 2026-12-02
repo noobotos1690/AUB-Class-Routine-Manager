@@ -137,6 +137,14 @@ class AppDatabase {
     await db.execute('CREATE INDEX idx_tests_date ON tests(date)');
   }
 
+  /// Closes the connection so the native side can checkpoint, copy or replace the file.
+  /// The next call reopens it.
+  Future<void> close() async {
+    final db = _db;
+    _db = null;
+    await db?.close();
+  }
+
   Future<String> databasePath() async {
     final db = await _open();
     return db.path;

@@ -4,7 +4,6 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart' show ThemeMode;
 import 'package:flutter/services.dart';
-import 'package:pointycastle/export.dart' show InvalidCipherTextException;
 
 import 'data/auth.dart';
 import 'data/database.dart';
@@ -32,8 +31,10 @@ extension RoleLabel on Role {
 Role roleOf(String id) =>
     Role.values.firstWhere((role) => role.name == id, orElse: () => Role.student);
 
-/// File picker, file I/O and PBKDF2 live in MainActivity.kt.
+/// File picker, file I/O, PBKDF2 and the Google Drive backup live in MainActivity.kt.
 const MethodChannel _platform = MethodChannel('bd.edu.aub.aub_routine/files');
+const MethodChannel _backup = MethodChannel('bd.edu.aub.aub_routine/backup');
+const EventChannel _backupProgress = EventChannel('bd.edu.aub.aub_routine/backup_progress');
 
 /// PBKDF2-HMAC-SHA256 on the Android side, off the UI thread. The pure-Dart version
 /// takes about 25 seconds for 600k iterations on a Pixel 7.
@@ -74,6 +75,49 @@ class PickedFile {
   final String text;
 }
 
+/// Google Drive backup settings and the outcome of the last run, kept by the native side.
+class BackupStatus {
+  const BackupStatus({
+    this.configured = false,
+    this.email,
+    this.frequency = 'off',
+    this.wifiOnly = true,
+    this.lastBackupAt,
+    this.lastBackupSize = 0,
+    this.lastError,
+  });
+
+  factory BackupStatus.fromMap(Map<String, Object?> map) {
+    final at = (map['lastBackupAt'] as num?)?.toInt() ?? 0;
+    return BackupStatus(
+      configured: map['configured'] == true,
+      email: map['email'] as String?,
+      frequency: map['frequency'] as String? ?? 'off',
+      wifiOnly: map['wifiOnly'] as bool? ?? true,
+      lastBackupAt: at > 0 ? DateTime.fromMillisecondsSinceEpoch(at) : null,
+      lastBackupSize: (map['lastBackupSize'] as num?)?.toInt() ?? 0,
+      lastError: map['lastError'] as String?,
+    );
+  }
+
+  /// False until a Web client ID is in res/values/google_oauth.xml.
+  final bool configured;
+  final String? email;
+  final String frequency; // off | daily | weekly
+  final bool wifiOnly;
+  final DateTime? lastBackupAt;
+  final int lastBackupSize;
+  final String? lastError;
+}
+
+/// The backup found in the user's Drive appDataFolder.
+class RemoteBackup {
+  const RemoteBackup(this.modified, this.size);
+
+  final DateTime? modified;
+  final int size;
+}
+
 /// Owns the in-memory copy of the SQLite data and all business rules.
 /// Lists stay small (a university timetable), so a full reload after each write is
 /// simpler and safer than incremental patching.
@@ -92,11 +136,11 @@ class RoutineState extends ChangeNotifier {
   String? deptId;
   String? databasePath;
 
-  String? syncUri;
-  String? syncName;
-  String syncStatus = '';
-  bool syncing = false;
-  Future<void> _syncQueue = Future<void>.value();
+  BackupStatus backup = const BackupStatus();
+  bool backupBusy = false;
+  String backupPhase = '';
+  double? backupProgress;
+  StreamSubscription<Object?>? _progress;
 
   List<Department> departments = <Department>[];
   List<AppUser> users = <AppUser>[];
@@ -116,12 +160,10 @@ class RoutineState extends ChangeNotifier {
       'dark' => ThemeMode.dark,
       _ => ThemeMode.system,
     };
-    final uri = await _db.setting('sync_uri');
-    if (uri != null && uri.isNotEmpty) {
-      syncUri = uri;
-      syncName = await _db.setting('sync_name');
-    }
     await reload();
+    await _dataKey(); // the scheduled backup seals with it, even before any export
+    _progress = _backupProgress.receiveBroadcastStream().listen(_onProgress);
+    await refreshBackup();
     databasePath = await _db.databasePath();
     notifyListeners();
   }
@@ -135,7 +177,6 @@ class RoutineState extends ChangeNotifier {
     }
     await _db.touchLogin(user.id);
     _signIn(user);
-    if (syncUri != null) unawaited(syncNow());
     return null;
   }
 
@@ -380,7 +421,7 @@ class RoutineState extends ChangeNotifier {
     sessions = await _db.sessions();
     tests = await _db.tests();
     teacherId ??= teachers.isEmpty ? null : teachers.first.id;
-    // A sync or an admin may have changed or removed the signed-in account.
+    // An admin may have changed or removed the signed-in account.
     final me = currentUser;
     if (me != null) {
       currentUser = users.where((user) => user.id == me.id && user.active).firstOrNull;
@@ -708,11 +749,12 @@ class RoutineState extends ChangeNotifier {
   }
 
   /// Deletes every department, faculty member, room, course, class, test and account
-  /// except the signed-in admin, and unlinks Drive first so the copy there survives.
+  /// except the signed-in admin. Automatic backups are turned off first, so a scheduled run
+  /// cannot replace the backup in Google Drive with the empty database.
   Future<String?> eraseAll() async {
     final me = currentUser;
     if (!isAdmin || me == null) return 'Only an admin can erase all data.';
-    await unlinkSync();
+    await _pauseAutoBackup();
     await _db.wipe(me.id);
     deptId = null;
     teacherId = null;
@@ -729,15 +771,15 @@ class RoutineState extends ChangeNotifier {
     return '$prefix-${(highest + 1).toString().padLeft(3, '0')}';
   }
 
-  // -- data file and Google Drive sync ---------------------------------------
+  // -- data files (export / import) ------------------------------------------
 
-  /// Every local write lands here: stamp the change, refresh, and push to Drive if linked.
+  /// Every local write lands here: stamp the change and refresh.
   Future<void> _changed() async {
     await _db.setSetting('updated_at', DateTime.now().toUtc().toIso8601String());
     await reload();
-    if (syncUri != null) unawaited(_sync(_push));
   }
 
+  /// The key that seals data files and Drive backups. Created once, kept in the database.
   Future<Uint8List> _dataKey() async {
     final saved = await _db.setting('data_key');
     if (saved != null && saved.isNotEmpty) return base64Decode(saved);
@@ -760,59 +802,6 @@ class RoutineState extends ChangeNotifier {
   Future<String> _name(String uri) async =>
       await _platform.invokeMethod<String>('name', <String, Object?>{'uri': uri}) ?? 'data file';
 
-  String _clock() {
-    final now = DateTime.now();
-    return '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
-  }
-
-  /// Runs sync jobs one at a time so two pushes never interleave writes to the same file.
-  Future<void> _sync(Future<String> Function() job) {
-    return _syncQueue = _syncQueue.then((_) async {
-      syncing = true;
-      notifyListeners();
-      try {
-        syncStatus = await job();
-      } on PlatformException catch (error) {
-        syncStatus = 'Sync failed: ${error.message ?? error.code}';
-      } catch (error) {
-        syncStatus = 'Sync failed: $error';
-      }
-      syncing = false;
-      notifyListeners();
-    });
-  }
-
-  Future<String> _push() async {
-    final uri = syncUri;
-    if (uri == null) return '';
-    await _write(uri, await _sealed());
-    return 'Saved to Google Drive at ${_clock()}';
-  }
-
-  /// Last writer wins: the side with the newer change stamp replaces the other.
-  Future<String> _pullOrPush() async {
-    final uri = syncUri;
-    if (uri == null) return 'No sync file linked.';
-    final text = await _read(uri);
-    if (text.trim().isEmpty) return _push();
-    final VaultContents remote;
-    try {
-      remote = openVault(text, await _dataKey());
-    } on InvalidCipherTextException {
-      return 'The Drive file was sealed by a different data set. Open it again with '
-          '"Open existing sync file".';
-    }
-    final local = await _db.setting('updated_at') ?? '';
-    if (remote.updatedAt.compareTo(local) > 0) {
-      await _apply(remote);
-      return 'Updated from Google Drive at ${_clock()}';
-    }
-    if (remote.updatedAt != local) return _push();
-    return 'Up to date at ${_clock()}';
-  }
-
-  Future<void> syncNow() => _sync(_pullOrPush);
-
   Future<void> _apply(VaultContents contents) async {
     await _db.restore(contents.tables);
     await _db.setSetting('updated_at', contents.updatedAt);
@@ -820,46 +809,7 @@ class RoutineState extends ChangeNotifier {
     await reload();
   }
 
-  Future<void> _link(String uri, String name) async {
-    syncUri = uri;
-    syncName = name;
-    await _db.setSetting('sync_uri', uri);
-    await _db.setSetting('sync_name', name);
-  }
-
-  Future<void> unlinkSync() async {
-    final uri = syncUri;
-    syncUri = null;
-    syncName = null;
-    syncStatus = '';
-    await _db.setSetting('sync_uri', '');
-    await _db.setSetting('sync_name', '');
-    if (uri != null) {
-      try {
-        await _platform.invokeMethod<void>('release', <String, Object?>{'uri': uri});
-      } on PlatformException {
-        // The grant may already be gone; nothing else to clean up.
-      }
-    }
-    notifyListeners();
-  }
-
-  /// Creates a new sync file (pick a Google Drive folder in the picker) and uploads to it.
-  Future<String?> createSyncFile() async {
-    if (!isAdmin) return 'Only an admin can set up Google Drive sync.';
-    try {
-      final uri = await _platform
-          .invokeMethod<String>('create', <String, Object?>{'name': 'AUB Routine sync.aubdb'});
-      if (uri == null) return null;
-      await _link(uri, await _name(uri));
-      await _sync(_push);
-      return syncStatus;
-    } on PlatformException catch (error) {
-      return 'Could not create the file: ${error.message ?? error.code}';
-    }
-  }
-
-  /// Saves a one-off encrypted copy that is not kept in sync.
+  /// Saves a one-off encrypted copy anywhere the file picker offers.
   Future<String?> exportData() async {
     if (!isAdmin) return 'Only an admin can export data.';
     try {
@@ -884,14 +834,9 @@ class RoutineState extends ChangeNotifier {
   }
 
   /// Unlocks [file] with an account stored inside it, replaces all local data with the
-  /// file's contents and signs that account in. With [link] the file becomes the Drive
-  /// sync file; otherwise any existing link is dropped so the import never overwrites it.
-  Future<String?> importData(
-    PickedFile file,
-    String username,
-    String password, {
-    required bool link,
-  }) async {
+  /// file's contents and signs that account in. Automatic backups are turned off so the
+  /// imported data never overwrites the backup in Google Drive by accident.
+  Future<String?> importData(PickedFile file, String username, String password) async {
     if (!needsSetup && !isAdmin) return 'Only an admin can replace the data on this phone.';
     final VaultContents? contents;
     try {
@@ -902,22 +847,132 @@ class RoutineState extends ChangeNotifier {
       return 'Could not read the file: $error';
     }
     if (contents == null) return 'Invalid username or password for this file.';
-    if (link) {
-      await _link(file.uri, file.name);
-    } else {
-      await unlinkSync();
-      try {
-        await _platform.invokeMethod<void>('release', <String, Object?>{'uri': file.uri});
-      } on PlatformException {
-        // Not every provider grants a persistable permission; nothing to release then.
-      }
+    try {
+      await _platform.invokeMethod<void>('release', <String, Object?>{'uri': file.uri});
+    } on PlatformException {
+      // Not every provider grants a persistable permission; nothing to release then.
     }
+    await _pauseAutoBackup();
     await _apply(contents);
     final user = await _db.userByName(username);
     if (user == null) return 'That account is not in the file.';
     _signIn(user);
-    syncStatus = link ? 'Restored from Google Drive at ${_clock()}' : '';
-    notifyListeners();
     return null;
+  }
+
+  // -- Google Drive backup ----------------------------------------------------
+
+  Future<void> refreshBackup() async {
+    try {
+      backup = BackupStatus.fromMap(
+          await _backup.invokeMapMethod<String, Object?>('status') ?? const <String, Object?>{});
+    } on PlatformException {
+      // Keep the last known status.
+    }
+    notifyListeners();
+  }
+
+  /// Credential Manager sign-in plus Drive consent. Returns an error message, or null.
+  Future<String?> googleSignIn() async {
+    try {
+      await _backup.invokeMethod<String>('signIn');
+      return null;
+    } on PlatformException catch (error) {
+      return error.message ?? error.code;
+    } finally {
+      await refreshBackup();
+    }
+  }
+
+  Future<void> googleSignOut() async {
+    await _backup.invokeMethod<void>('signOut');
+    await refreshBackup();
+  }
+
+  /// The backup stored for the signed-in Google account: (backup or null, error or null).
+  Future<(RemoteBackup?, String?)> findBackup() async {
+    try {
+      final found = await _backup.invokeMapMethod<String, Object?>('find');
+      if (found == null) return (null, null);
+      return (
+        RemoteBackup(
+          DateTime.tryParse(found['modifiedTime'] as String? ?? '')?.toLocal(),
+          (found['size'] as num?)?.toInt() ?? 0,
+        ),
+        null,
+      );
+    } on PlatformException catch (error) {
+      return (null, error.message ?? error.code);
+    } finally {
+      await refreshBackup();
+    }
+  }
+
+  /// Closes the database so the native side can checkpoint the WAL and copy a clean file,
+  /// then uploads it. The connection reopens on the next read.
+  Future<String?> backupNow() async {
+    if (!isAdmin) return 'Only an admin can back up.';
+    return _busy(() async {
+      await _db.close();
+      return _backup.invokeMethod<Object?>('backupNow');
+    });
+  }
+
+  Future<String?> downloadBackup() => _busy(() => _backup.invokeMethod<Object?>('download'));
+
+  /// Replaces the database with the downloaded backup; on success the app restarts and this
+  /// never returns. Returns an error message otherwise.
+  Future<String?> restoreBackup(String username, String password) async {
+    if (!needsSetup && !isAdmin) return 'Only an admin can restore a backup.';
+    await _db.close();
+    try {
+      final ok = await _backup.invokeMethod<bool>(
+          'restore', <String, Object?>{'username': username.trim(), 'password': password});
+      return ok == false ? 'Invalid username or password for this backup.' : null;
+    } on PlatformException catch (error) {
+      return error.message ?? error.code;
+    }
+  }
+
+  Future<void> setBackupSchedule(String frequency, bool wifiOnly) async {
+    await _backup.invokeMethod<void>(
+        'schedule', <String, Object?>{'frequency': frequency, 'wifiOnly': wifiOnly});
+    await refreshBackup();
+  }
+
+  Future<void> _pauseAutoBackup() async {
+    if (backup.frequency != 'off') await setBackupSchedule('off', backup.wifiOnly);
+  }
+
+  Future<String?> _busy(Future<Object?> Function() work) async {
+    backupBusy = true;
+    backupPhase = 'preparing';
+    backupProgress = null;
+    notifyListeners();
+    try {
+      await work();
+      return null;
+    } on PlatformException catch (error) {
+      return error.message ?? error.code;
+    } finally {
+      backupBusy = false;
+      backupProgress = null;
+      await refreshBackup();
+    }
+  }
+
+  void _onProgress(Object? event) {
+    final map = event as Map;
+    backupPhase = map['phase'] as String? ?? '';
+    final total = (map['total'] as num?)?.toInt() ?? 0;
+    final done = (map['done'] as num?)?.toInt() ?? 0;
+    backupProgress = total > 0 ? (done / total).clamp(0.0, 1.0) : null;
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _progress?.cancel();
+    super.dispose();
   }
 }

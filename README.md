@@ -4,8 +4,8 @@
 
 An Android app for the class and test routine of **Asian University of Bangladesh**. Every
 department, faculty member, room, course, class, test and account lives in a database on the
-phone. Google Drive sync copies an encrypted file to Drive after every change, so the same data
-can be opened on any other phone by signing in with an account from the app.
+phone. A WhatsApp-style Google Drive backup keeps one encrypted copy in a hidden app folder of
+your Drive, on demand or daily/weekly, and restores it on any phone after signing in.
 
 Built with Flutter (Dart) and a small Kotlin platform channel. Package `bd.edu.aub.aub_routine`,
 Android 7.0 (API 24) and newer. Download the APK from
@@ -20,8 +20,8 @@ Taken on a Pixel 7 with the demo database loaded (dark theme).
 | Sign in | Class routine | Test routine |
 |:---:|:---:|:---:|
 | <img src="docs/screenshots/login.png" width="240" alt="Sign-in screen with the AUB logo"> | <img src="docs/screenshots/routine.png" width="240" alt="Monday class routine across departments"> | <img src="docs/screenshots/tests.png" width="240" alt="Test routine grouped by date"> |
-| **Departments and directory** | **Accounts** | **Google Drive sync and data** |
-| <img src="docs/screenshots/manage.png" width="240" alt="Directory with six departments"> | <img src="docs/screenshots/accounts.png" width="240" alt="Account list with roles and status"> | <img src="docs/screenshots/more.png" width="240" alt="About, account, Drive sync and data file tools"> |
+| **Departments and directory** | **Accounts** | **Google Drive backup and data** |
+| <img src="docs/screenshots/manage.png" width="240" alt="Directory with six departments"> | <img src="docs/screenshots/accounts.png" width="240" alt="Account list with roles and status"> | <img src="docs/screenshots/more.png" width="240" alt="About, account, Google Drive backup and data file tools"> |
 
 ---
 
@@ -29,7 +29,7 @@ Taken on a Pixel 7 with the demo database loaded (dark theme).
 
 | Role | Can do |
 |------|--------|
-| **Admin** | Everything: departments, faculty, rooms, courses, classes, tests, every account. Create admin, coordinator, teacher and student accounts. Set up Drive sync, export, import, erase all data. |
+| **Admin** | Everything: departments, faculty, rooms, courses, classes, tests, every account. Create admin, coordinator, teacher and student accounts. Google Drive backup and restore, export, import, erase all data. |
 | **Coordinator** | Faculty, courses, classes and tests of their own department; rooms. Create teacher and student accounts in their department and set their passwords. Locked to their department. |
 | **Teacher** | Their own teaching week and invigilation duties. Change their own password. |
 | **Student** | The class and test routine of their department, filtered by section A or B. |
@@ -44,10 +44,10 @@ Taken on a Pixel 7 with the demo database loaded (dark theme).
   password for an account they manage, but cannot see the old one; the person must choose their
   own password at the next sign-in.
 * **Start empty.** A fresh install has no data and no default accounts. The first screen creates
-  the admin account (or restores an existing data set from Google Drive).
+  the admin account, restores a backup from Google Drive, or imports a data file.
 * **Erase everything.** More > Erase all data deletes every department, faculty member, room,
-  course, class, test and every other account, keeping only the signed-in admin. Drive sync is
-  unlinked first, so the copy in Drive is not touched.
+  course, class, test and every other account, keeping only the signed-in admin. Automatic
+  backups are turned off first, so the backup in Google Drive is not overwritten.
 * **Scheduling rules.** Classes run Sunday to Friday in six fixed 90-minute slots (08:00 to 18:20);
   Saturday is off. A faculty member or room cannot be double-booked, a section of a department
   cannot have two classes at once (section A of CSE and section A of BBA are different), rooms under
@@ -72,43 +72,90 @@ signing config in `routine_app/android/app/build.gradle.kts` before publishing; 
 
 ---
 
-## Storage and Google Drive sync
+## Storage and Google Drive backup
 
 The SQLite database (`aub_routine.db`) stays in the app's private storage on the phone. Android
-auto-backup is turned off for the app, so the database never leaves the phone on its own.
+auto-backup is turned off for the app, so the database only leaves the phone as an encrypted
+backup you asked for.
 
-Sync uses Android's document picker, so Google Drive appears next to local storage. The app itself
-has **no internet permission and no Google OAuth client**: the Drive app does the upload and
-download, and there is no client secret to manage.
+Backups work like WhatsApp's (More > **Google Drive backup**, admins only):
 
-**First phone (admin):** More > Google Drive sync > **Create sync file**, pick a Drive folder and
-save. After that every change is saved on the phone and then written, encrypted, to that file.
-**Sync now** pulls a newer copy or pushes a local one.
+* **Sign in with Google.** Credential Manager picks the account; `AuthorizationClient` asks for
+  one scope, `drive.appdata`: the app's own hidden folder in Drive, nothing else in your Drive.
+* **Right after signing in** the app looks for a backup. If one exists it shows its date and size
+  with **Restore** or **Skip**; if not, it asks **Create backup now?**
+* **Back up now** runs `PRAGMA wal_checkpoint(FULL)`, closes the database, copies and checks it,
+  encrypts the copy and uploads it as `backup.db` to `appDataFolder` with the Drive REST API v3
+  (resumable upload, progress shown). The existing file is overwritten, so only one copy is kept.
+* **Automatic backup:** Off, Daily or Weekly, run by a WorkManager `PeriodicWorkRequest`.
+  **Wi-Fi only** (on by default) makes it wait for an unmetered network; it also waits for
+  battery and storage not to be low, and retries network failures with backoff.
+* **Restore** (also on the first screen of a new phone: **Restore from Google Drive**) downloads
+  the backup, asks for a username and password stored in it, replaces the database file, deletes
+  its `-wal`/`-shm` files and restarts the app.
+* **Errors** stay on the backup card: no internet, Google sign-in expired (the token is cleared
+  and retried once; a background run that needs consent asks you to sign in again), Google Drive
+  full, phone storage full.
+* **Import** and **Erase all data** switch automatic backup off, so they can never overwrite the
+  backup in Drive.
 
-**Any other phone:** on the first screen tap **Restore from Google Drive**, pick the same file and
-sign in with any active account stored in it. The data is restored, the file stays linked, and
-from then on the phone syncs on sign-in and after each change. To share with other people, share
-the Drive file with their Google account.
+The hidden folder is not visible in the Drive app. Disconnecting the app from Google Drive (Drive
+settings > Manage apps) deletes the folder and the backup.
 
-Sync is last-writer-wins on the time of the latest change: whichever side changed last replaces
-the other. Two phones editing offline at the same time will not merge; the later edit wins.
+### The encrypted files
 
-### The encrypted file
+Drive backups and `.aubdb` data files (export, import, the demo) use the same key scheme:
 
-`.aubdb` files (sync, export and the demo) use one format, implemented in
-[`routine_app/lib/data/vault.dart`](routine_app/lib/data/vault.dart):
-
-* All tables are JSON, sealed with **AES-256-GCM** under a random 256-bit data key.
+* The content is sealed with **AES-256-GCM** under a random 256-bit data key that lives in the
+  phone's database.
 * The data key is stored once per **active account**, wrapped (AES-256-GCM) with a key derived
-  from that account's PBKDF2 password digest. Opening the file therefore needs the username and
+  from that account's PBKDF2 password digest. Opening a file therefore needs the username and
   password of an account inside it. Disabled and deleted accounts get no key slot.
 * The only plaintext is the format name, a version, and per account a truncated SHA-256 of the
   username, the PBKDF2 salt and the iteration count. A wrong password, a different file or any
   tampering fails the GCM check. Iteration counts outside 10,000 to 5,000,000 are refused, so a
   crafted file cannot stall the phone.
+* `backup.db` (format `aub-routine-backup`) holds the whole SQLite file and is written by
+  [`BackupEngine.kt`](routine_app/android/app/src/main/kotlin/bd/edu/aub/aub_routine/BackupEngine.kt).
+  `.aubdb` files (format `aub-routine-vault`) hold the tables as JSON and are written by
+  [`vault.dart`](routine_app/lib/data/vault.dart).
 
-The data key is kept in the phone's database so sync can run without asking for a password each
-time. A person who once signed in on a phone keeps that phone's copy until it is erased.
+### Google Drive backup setup (one time, in Google Cloud Console)
+
+Google only lets a registered app sign in and use Drive, so backup stays off until these steps
+are done. The app's card says "Google sign-in is not set up in this build yet" until then.
+
+1. Open [Google Cloud Console](https://console.cloud.google.com/) and create a project (for
+   example "AUB Routine"), or pick an existing one.
+2. **APIs & Services > Library**: search for **Google Drive API** and press **Enable**.
+3. **Google Auth Platform** (OAuth consent screen) > **Get started**: app name "AUB Routine",
+   your support email, audience **External**, contact email. Under **Data access** add the scope
+   `https://www.googleapis.com/auth/drive.appdata`. It is a non-sensitive scope, so Google does not
+   need to review the app. While the app is in **Testing**, add every Google account that will
+   back up under **Audience > Test users**, or press **Publish app** to allow any account.
+4. **Google Auth Platform > Clients > Create client > Android**: package name
+   `bd.edu.aub.aub_routine`, and the SHA-1 of the key that signs the APK. Builds made on the
+   current development PC (including the 2.0.0 release) are signed with its debug key:
+   `70:CB:7E:43:07:DE:93:26:FF:12:B2:9D:0A:5A:E8:8F:0F:E5:9F:07`. To read the SHA-1 of a key:
+   ```powershell
+   keytool -list -v -keystore "$env:USERPROFILE\.android\debug.keystore" -alias androiddebugkey -storepass android
+   ```
+   When you sign with a real release key, or Google Play re-signs the app (Play App Signing), add
+   one more Android client with that SHA-1 (Play Console > Test and release > App integrity).
+5. **Clients > Create client > Web application** (no redirect URIs needed). Copy its **Client
+   ID**, which ends in `.apps.googleusercontent.com`. Credential Manager needs it as the "server
+   client ID". Do not download or store the client secret; the app never uses it.
+6. Paste that Web client ID into
+   [`routine_app/android/app/src/main/res/values/google_oauth.xml`](routine_app/android/app/src/main/res/values/google_oauth.xml)
+   and rebuild. A client ID is not a secret and can be committed; a client secret or service
+   account key must never be.
+7. On the phone: More > Google Drive backup > **Sign in with Google**.
+
+If sign-in comes back as "cancelled" without you cancelling, or logcat shows
+`UNREGISTERED_ON_API_CONSOLE` or `DEVELOPER_ERROR`, the package name or SHA-1 does not match an
+Android client in the same project as the Web client. "Access blocked: this app has not completed
+verification" means the account is not a test user yet. Changes in the console can take a few
+minutes to apply.
 
 ---
 
@@ -121,8 +168,9 @@ classes and parallel A/B sections), 8 tests of every type (one on a Friday), and
 role.
 
 To load it: copy the file to the phone (or to Google Drive), then sign in as an admin and use
-More > Data file > **Import**, or on a fresh install use **Restore from Google Drive** and pick it.
-Import replaces all data on the phone and unlinks Drive sync so a synced copy is not overwritten.
+More > Data file > **Import**, or on a fresh install use **Import a data file** on the first
+screen. Import replaces all data on the phone and turns off automatic backups, so the backup in
+Google Drive is not overwritten with demo data.
 
 Each demo password is the account's role followed by `123`. These are demo credentials, not
 secrets: erase the demo or import your own data before real use. They are shorter than the app's
@@ -155,7 +203,7 @@ data against the app's scheduling rules before sealing it.
 | `sessions` | `session_id, course_code, teacher_id, room_id, day, start_time, end_time, section, semester` |
 | `tests` | `test_id, course_code, teacher_id, room_id, date, start_time, end_time, test_type, section, semester, notes` |
 | `users` | `user_id, username, password_hash, role, department_id, teacher_id, active, must_change_password, last_login_at` |
-| `settings` | `key, value` (theme, sync link, change time, data key; not synced) |
+| `settings` | `key, value` (theme, change time, data key; inside Drive backups, not in `.aubdb` files) |
 
 IDs are readable and sequential (`D-001`, `T-001`, `R-001`, `S-001`, `CT-001`, `U-001`). Times are
 24-hour `HH:MM`, dates ISO `YYYY-MM-DD`.
@@ -168,16 +216,22 @@ IDs are readable and sequential (`D-001`, `T-001`, `R-001`, `S-001`, `CT-001`, `
 routine_app/
   lib/
     main.dart              app shell: setup, sign-in, forced password change, home
-    state.dart             business rules, accounts, departments, sync
+    state.dart             business rules, accounts, departments, backup calls
     data/
       database.dart        SQLite schema, reads, writes, snapshot/restore/wipe
       models.dart          domain types and constants
       auth.dart            PBKDF2 password hashes
       vault.dart           encrypted .aubdb format
     ui/                    routine, tests, manage, more, sign-in screens, theme, logo
-  android/app/src/main/
-    kotlin/.../MainActivity.kt   document picker, file I/O, PBKDF2 (platform HMAC)
-    res/                   AUB launcher icons (adaptive + legacy), splash logo
+      backup_flow.dart     Google sign-in, backup found / create backup dialogs, restore
+  android/app/
+    proguard-rules.pro     keeps WorkManager's database constructor in release builds
+    src/main/kotlin/.../
+      MainActivity.kt      channels: file picker, PBKDF2, Credential Manager sign-in, Drive consent
+      BackupEngine.kt      checkpoint + snapshot, encryption, Drive REST v3, restore, schedule
+      BackupWorker.kt      WorkManager job for automatic backups
+    src/main/res/          AUB launcher icons (adaptive + legacy), splash logo,
+                           values/google_oauth.xml (Web client ID for Google sign-in)
   assets/aub_logo.png      in-app logo
   test/                    unit tests (time rules, PBKDF2 vector, vault)
   tool/make_demo_db.dart   builds demo/AUB_Routine_Demo.aubdb
@@ -204,6 +258,11 @@ and it refuses wrong passwords, disabled accounts and foreign keys.
 
 Checked on a Pixel 7 (Android 17): upgrade over the previous version, setup on an empty install,
 import of the demo database, sign-in for every role, coordinator limits, adding accounts and
-setting passwords, forced password change, disabled accounts, scheduling clashes, creating a sync
-file in Google Drive, automatic upload after a change, restoring on a cleared install from Drive,
-and erase all followed by a restore.
+setting passwords, forced password change, disabled accounts, scheduling clashes, export and
+import of data files, and erase all.
+
+Google Drive backup on the same phone: the database checkpoint, snapshot and encryption (no
+plaintext in the sealed file), wrong password and unknown account refused, the database file
+replaced from a backup and opened afterwards, the daily WorkManager job queued with the Wi-Fi
+constraint and cancelled when switched off, and the Credential Manager sign-in sheet. An upload to
+and download from a real Drive need the Google Cloud setup above and have not been run yet.

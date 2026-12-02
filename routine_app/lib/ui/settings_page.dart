@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../data/models.dart';
 import '../state.dart';
+import 'backup_flow.dart';
 import 'home.dart';
 import 'login_page.dart';
 import 'theme.dart';
@@ -61,84 +62,15 @@ class SettingsPage extends StatelessWidget {
           ),
         ),
         const SizedBox(height: Insets.xl),
-        const SectionLabel('Google Drive sync'),
-        SurfaceCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Icon(
-                    state.syncUri == null ? Icons.cloud_off_outlined : Icons.cloud_done_outlined,
-                    color: scheme.primary,
-                  ),
-                  const SizedBox(width: Insets.md),
-                  Expanded(
-                    child: Text(
-                      state.syncUri == null ? 'Not linked' : 'Linked to ${state.syncName ?? 'a file'}',
-                      style: theme.textTheme.titleSmall,
-                    ),
-                  ),
-                  if (state.syncing)
-                    const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    ),
-                ],
-              ),
-              const SizedBox(height: Insets.sm),
-              Text(
-                state.syncStatus.isNotEmpty
-                    ? state.syncStatus
-                    : 'The database stays on this phone. A linked file in Google Drive gets an '
-                        'encrypted copy after every change, so other phones can sign in and sync. '
-                        'Without an account and password from the app the file cannot be read.',
-                style: muted,
-              ),
-              const SizedBox(height: Insets.md),
-              Wrap(
-                spacing: Insets.sm,
-                runSpacing: Insets.sm,
-                children: [
-                  if (state.syncUri != null) ...[
-                    FilledButton.tonalIcon(
-                      onPressed: state.syncing ? null : state.syncNow,
-                      icon: const Icon(Icons.sync, size: 18),
-                      label: const Text('Sync now'),
-                    ),
-                    if (state.isAdmin)
-                      OutlinedButton(onPressed: state.unlinkSync, child: const Text('Unlink')),
-                  ] else if (state.isAdmin) ...[
-                    FilledButton.tonalIcon(
-                      onPressed: () => _report(context, state.createSyncFile()),
-                      icon: const Icon(Icons.add_to_drive_outlined, size: 18),
-                      label: const Text('Create sync file'),
-                    ),
-                    OutlinedButton(
-                      onPressed: () => _confirm(
-                        context,
-                        'Open an existing sync file?',
-                        'All data on this phone is replaced with the file\'s contents.',
-                        'Choose file',
-                        () => openDataFile(context, state, link: true),
-                      ),
-                      child: const Text('Open existing sync file'),
-                    ),
-                  ] else
-                    Text('Ask an admin to link this phone.', style: muted),
-                ],
-              ),
-            ],
-          ),
-        ),
+        const SectionLabel('Google Drive backup'),
+        _BackupCard(state: state, muted: muted, confirm: _confirm),
         if (state.isAdmin) ...[
           const SizedBox(height: Insets.xl),
           const SectionLabel('Data file'),
           Text(
-            'Export saves an encrypted copy anywhere, including Google Drive. Import replaces '
-            'everything on this phone with a data file, such as the demo database, and '
-            'unlinks Drive sync so the synced copy is not overwritten.',
+            'Export saves an encrypted copy anywhere the file picker offers. Import replaces '
+            'everything on this phone with a data file, such as the demo database, and turns '
+            'off automatic backups so the backup in Google Drive is not overwritten.',
             style: muted,
           ),
           const SizedBox(height: Insets.md),
@@ -156,9 +88,10 @@ class SettingsPage extends StatelessWidget {
                   context,
                   'Import a data file?',
                   'Every department, faculty member, room, course, class, test and account on '
-                      'this phone is replaced with the file\'s contents. Drive sync is unlinked.',
+                      'this phone is replaced with the file\'s contents. Automatic backups are '
+                      'turned off.',
                   'Choose file',
-                  () => openDataFile(context, state, link: false),
+                  () => openDataFile(context, state),
                 ),
                 icon: const Icon(Icons.download, size: 18),
                 label: const Text('Import'),
@@ -170,7 +103,8 @@ class SettingsPage extends StatelessWidget {
           Text(
             'Deletes all departments, faculty, rooms, courses, classes, tests and every other '
             'account. Only your admin account stays, so you can start empty and add everything '
-            'yourself. Drive sync is unlinked first, so the copy in Drive is kept.',
+            'yourself. Automatic backups are turned off first, so the backup in Google Drive '
+            'is kept.',
             style: muted,
           ),
           const SizedBox(height: Insets.md),
@@ -215,14 +149,14 @@ class SettingsPage extends StatelessWidget {
             children: [
               _Point(
                 icon: Icons.phone_android_outlined,
-                text: 'The database lives on this phone. The app has no internet permission; '
-                    'Google Drive sync goes through Android\'s file picker and the Drive app.',
+                text: 'The database lives on this phone. Backups go to a hidden app folder in '
+                    'your Google Drive that only this app can open, and only the latest is kept.',
               ),
               const SizedBox(height: Insets.md),
               _Point(
                 icon: Icons.lock_outline,
-                text: 'Synced and exported files are sealed with AES-256-GCM. The key is unlocked '
-                    'only by a username and password stored in the file.',
+                text: 'Backups and exported files are sealed with AES-256-GCM. The key is '
+                    'unlocked only by a username and password stored in the file.',
               ),
               const SizedBox(height: Insets.md),
               _Point(
@@ -323,6 +257,134 @@ class _Point extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+typedef _Confirm = Future<void> Function(
+    BuildContext context, String title, String body, String action, Future<void> Function() onConfirm);
+
+/// Google account, Back up now, Restore, automatic frequency, Wi-Fi only and the last result.
+class _BackupCard extends StatelessWidget {
+  const _BackupCard({required this.state, required this.muted, required this.confirm});
+
+  final RoutineState state;
+  final TextStyle? muted;
+  final _Confirm confirm;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final backup = state.backup;
+    final signedIn = backup.email != null;
+    final at = backup.lastBackupAt;
+    return SurfaceCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(signedIn ? Icons.cloud_done_outlined : Icons.cloud_off_outlined,
+                  color: theme.colorScheme.primary),
+              const SizedBox(width: Insets.md),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(backup.email ?? 'Not signed in', style: theme.textTheme.titleSmall),
+                    Text(
+                      at == null
+                          ? 'No backup yet'
+                          : 'Last backup ${formatStamp(at)} · ${formatSize(backup.lastBackupSize)}',
+                      style: muted,
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          if (backup.lastError != null && !state.backupBusy) ...[
+            const SizedBox(height: Insets.sm),
+            ErrorBanner(backup.lastError!),
+          ],
+          if (state.backupBusy) ...[
+            const SizedBox(height: Insets.md),
+            LinearProgressIndicator(value: state.backupProgress),
+            const SizedBox(height: Insets.xs),
+            Text(backupPhaseLabel(state), style: muted),
+          ],
+          const SizedBox(height: Insets.md),
+          if (!backup.configured)
+            Text(
+              'Google sign-in is not set up in this build yet. See "Google Drive backup setup" '
+              'in the README.',
+              style: muted,
+            )
+          else if (!state.isAdmin)
+            Text('An admin manages backups for this phone.', style: muted)
+          else if (!signedIn)
+            FilledButton.tonalIcon(
+              onPressed: () => connectGoogleDrive(context, state),
+              icon: const Icon(Icons.login, size: 18),
+              label: const Text('Sign in with Google'),
+            )
+          else ...[
+            Wrap(
+              spacing: Insets.sm,
+              runSpacing: Insets.sm,
+              children: [
+                FilledButton.tonalIcon(
+                  onPressed: state.backupBusy ? null : () => backUpNow(context, state),
+                  icon: const Icon(Icons.backup_outlined, size: 18),
+                  label: const Text('Back up now'),
+                ),
+                OutlinedButton(
+                  onPressed: state.backupBusy
+                      ? null
+                      : () => confirm(
+                            context,
+                            'Restore from Google Drive?',
+                            'Every record and account on this phone is replaced with the backup. '
+                                'You sign in with an account from the backup, then the app restarts.',
+                            'Continue',
+                            () => checkForBackup(context, state),
+                          ),
+                  child: const Text('Restore'),
+                ),
+                TextButton(
+                  onPressed: state.backupBusy ? null : state.googleSignOut,
+                  child: const Text('Sign out'),
+                ),
+              ],
+            ),
+            const SizedBox(height: Insets.lg),
+            Text('Automatic backup', style: theme.textTheme.labelLarge),
+            const SizedBox(height: Insets.sm),
+            SegmentedButton<String>(
+              segments: const [
+                ButtonSegment(value: 'off', label: Text('Off')),
+                ButtonSegment(value: 'daily', label: Text('Daily')),
+                ButtonSegment(value: 'weekly', label: Text('Weekly')),
+              ],
+              selected: {backup.frequency},
+              onSelectionChanged: (value) => state.setBackupSchedule(value.first, backup.wifiOnly),
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Wi-Fi only'),
+              subtitle: const Text('Automatic backups wait for Wi-Fi'),
+              value: backup.wifiOnly,
+              onChanged: (value) => state.setBackupSchedule(backup.frequency, value),
+            ),
+          ],
+          const SizedBox(height: Insets.sm),
+          Text(
+            'Backups are encrypted and only the latest one is kept, in a hidden app folder of '
+            'your Google Drive. Restoring needs a username and password from the backup.',
+            style: muted,
+          ),
+        ],
+      ),
     );
   }
 }

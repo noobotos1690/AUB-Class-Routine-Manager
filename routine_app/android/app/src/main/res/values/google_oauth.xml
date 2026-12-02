@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+      Web client ID from Google Cloud Console > Google Auth Platform > Clients, type
+      "Web application" (it ends in .apps.googleusercontent.com). A client ID is not a secret;
+      never put the client secret here. Empty means Google Drive backup is turned off.
+      See "Google Drive backup setup" in the README.
+    -->
+    <string name="google_web_client_id" translatable="false"></string>
+</resources>

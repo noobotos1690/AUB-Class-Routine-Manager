@@ -6,7 +6,8 @@ import 'package:pointycastle/export.dart';
 
 import 'auth.dart';
 
-/// Encrypted data file used for Google Drive sync, export and import.
+/// Encrypted data file used for export and import (.aubdb). Drive backups use the same key
+/// scheme around the whole SQLite file; see BackupEngine.kt.
 ///
 /// All tables are sealed with AES-256-GCM under a random data key. The data key is stored
 /// once per active account, wrapped with a key derived from that account's PBKDF2 password
@@ -99,7 +100,7 @@ VaultContents _decode(String text, Uint8List dataKey) {
   return VaultContents(tables, payload['updated_at'] as String? ?? '', dataKey);
 }
 
-/// Opens a file with the data key already stored on this device (a linked sync file).
+/// Opens a file with the data key already stored on this device.
 /// Throws [InvalidCipherTextException] if the file was sealed with a different key.
 VaultContents openVault(String text, Uint8List dataKey) => _decode(text, dataKey);
 

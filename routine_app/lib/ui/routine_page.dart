@@ -120,9 +120,7 @@ class RoutinePage extends StatelessWidget {
               const SizedBox(width: Insets.md),
               Expanded(
                 child: Text(
-                  state.syncUri == null
-                      ? 'Every change is saved to the database on this phone right away.'
-                      : 'Every change is saved on this phone and copied, encrypted, to Google Drive.',
+                  'Every change is saved to the database on this phone right away.',
                   style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
                 ),
               ),
