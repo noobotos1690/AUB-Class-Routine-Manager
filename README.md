@@ -324,3 +324,10 @@ one replaces the database and restarts the app, a change made after the backup i
 Daily WorkManager job running without UI and uploading (next run 24 hours later). Also checked
 without Drive: no plaintext in the sealed file, unknown accounts refused, `-wal`/`-shm` removed on
 restore, and the schedule cancelled when switched off.
+
+---
+
+## License
+
+The code is released under the [MIT License](LICENSE). The name and logo of Asian University of
+Bangladesh belong to the university and are not covered by this license.
