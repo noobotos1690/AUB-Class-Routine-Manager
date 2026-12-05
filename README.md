@@ -13,6 +13,54 @@ Android 7.0 (API 24) and newer. Download the APK from
 
 ---
 
+## The problem
+
+A university routine is a scheduling puzzle with many people reading the result. Every class has
+to fit into a weekly grid without double-booking a faculty member, a room or a section, across
+several departments, and test dates add the same puzzle by date. Coordinators need to build and
+change it, teachers need their own week, and students need their section's routine. The data has
+to stay private, survive a lost phone, and move to a new phone without a server to run.
+
+## The solution
+
+* **One Android app, four roles.** Admins, coordinators, teachers and students sign in and see
+  what their role needs; coordinators are limited to their own department.
+* **Rules the app enforces.** Faculty, room and same-department section clashes are refused
+  before they are saved; rooms under maintenance cannot be booked; Saturday is off.
+* **Data that stays private.** The database lives on the phone. Passwords are salted
+  PBKDF2-HMAC-SHA256 hashes that nobody can see, and every backup or exported file is sealed with
+  AES-256-GCM so it opens only with an account's username and password.
+* **WhatsApp-style Google Drive backup.** One encrypted copy in a hidden app folder of the
+  admin's Drive, on demand or daily/weekly in the background, restored on any phone.
+
+## Engineering highlights
+
+* Clash detection over time ranges, scoped by department, for classes (by day) and tests (by
+  date), enforced in the business layer rather than only in the UI.
+* Per-account key slots: a random data key is wrapped once per active account, so any valid
+  account can open a backup and disabled accounts cannot.
+* Password hashing moved from pure Dart to the platform HMAC: about 25 seconds down to about one
+  second per password on a Pixel 7, with identical output (RFC 7914 test vector).
+* Backups checkpoint SQLite's write-ahead log, verify the copy with `quick_check`, and upload
+  with Drive's resumable API; restores validate the database before replacing the live file.
+* Found on a real device and fixed: release builds crashed at launch because R8 removed the
+  constructor WorkManager's database needs.
+
+## How it evolved
+
+| Date (2026) | Milestone |
+|---|---|
+| 23 Nov | First version: a Python/Kivy desktop app for the CSE department with coordinator, teacher and student dashboards, CSV storage and PDF routines, plus a first Flutter port for Android |
+| 26 Nov | Sign-in and roles, multiple departments, sections A and B, Friday classes, light and dark theme |
+| 2 Dec | v2.0.0, Android only: AUB logo, every department, admin-managed faculty and accounts, hidden passwords, full reset, encrypted data files and a demo database; the desktop app was retired |
+| 2 Dec | v2.1.0: WhatsApp-style Google Drive backup with automatic backups, Google sign-in published for any account |
+
+**Tech stack:** Flutter and Dart, SQLite (sqflite), Kotlin, Android Credential Manager and
+AuthorizationClient, Google Drive REST API v3, WorkManager, AES-256-GCM and PBKDF2
+(pointycastle, javax.crypto).
+
+---
+
 ## Screenshots
 
 Taken on a Pixel 7 with the demo database loaded (dark theme).
