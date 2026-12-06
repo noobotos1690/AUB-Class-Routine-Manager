@@ -32,6 +32,8 @@ to stay private, survive a lost phone, and move to a new phone without a server 
   AES-256-GCM so it opens only with an account's username and password.
 * **WhatsApp-style Google Drive backup.** One encrypted copy in a hidden app folder of the
   admin's Drive, on demand or daily/weekly in the background, restored on any phone.
+* **Printable A4 routines.** The print button makes a class routine, test routine or both on
+  AUB letterhead, for a printer or "Save as PDF".
 
 ## Engineering highlights
 
@@ -54,6 +56,7 @@ to stay private, survive a lost phone, and move to a new phone without a server 
 | 26 Nov | Sign-in and roles, multiple departments, sections A and B, Friday classes, light and dark theme |
 | 2 Dec | v2.0.0, Android only: AUB logo, every department, admin-managed faculty and accounts, hidden passwords, full reset, encrypted data files and a demo database; the desktop app was retired |
 | 2 Dec | v2.1.0: WhatsApp-style Google Drive backup with automatic backups, Google sign-in published for any account |
+| 6 Dec | v2.2.0: printable A4 class and test routines on AUB letterhead (printer or PDF) |
 
 **Tech stack:** Flutter and Dart, SQLite (sqflite), Kotlin, Android Credential Manager and
 AuthorizationClient, Google Drive REST API v3, WorkManager, AES-256-GCM and PBKDF2
@@ -101,6 +104,11 @@ Taken on a Pixel 7 with the demo database loaded (dark theme).
   cannot have two classes at once (section A of CSE and section A of BBA are different), rooms under
   maintenance cannot be booked, and tests cannot fall on Saturday. Records that are still in use
   cannot be deleted.
+* **Print on A4.** The print button in the top bar prints what the signed-in user sees (a
+  student's section, a teacher's week, a department or all departments) as a class routine, a test
+  routine or both. Each page starts with the AUB letterhead: logo, phone, email and address, then
+  day-by-day class tables and a dated test table. Android's print dialog sends it to any printer
+  or saves it as a PDF; no extra library is needed.
 * **Light, dark or system theme**, toggled from the top bar.
 
 ---
@@ -273,6 +281,7 @@ routine_app/
   lib/
     main.dart              app shell: setup, sign-in, forced password change, home
     state.dart             business rules, accounts, departments, backup calls
+    report.dart            A4 print report (HTML with the AUB letterhead)
     data/
       database.dart        SQLite schema, reads, writes, snapshot/restore/wipe
       models.dart          domain types and constants
@@ -283,13 +292,13 @@ routine_app/
   android/app/
     proguard-rules.pro     keeps WorkManager's database constructor in release builds
     src/main/kotlin/.../
-      MainActivity.kt      channels: file picker, PBKDF2, Credential Manager sign-in, Drive consent
+      MainActivity.kt      channels: file picker, PBKDF2, printing, Credential Manager sign-in, Drive consent
       BackupEngine.kt      checkpoint + snapshot, encryption, Drive REST v3, restore, schedule
       BackupWorker.kt      WorkManager job for automatic backups
     src/main/res/          AUB launcher icons (adaptive + legacy), splash logo,
                            values/google_oauth.xml (Web client ID for Google sign-in)
   assets/aub_logo.png      in-app logo
-  test/                    unit tests (time rules, PBKDF2 vector, vault)
+  test/                    unit tests (time rules, PBKDF2 vector, vault, print report)
   tool/make_demo_db.dart   builds demo/AUB_Routine_Demo.aubdb
 demo/AUB_Routine_Demo.aubdb
 ```
@@ -308,9 +317,10 @@ flutter analyze
 flutter test
 ```
 
-The tests cover time and date rules, PBKDF2 against the RFC 7914 test vector, and the vault:
-the raw file reveals no names or hashes, it opens with an active account and with the stored key,
-and it refuses wrong passwords, disabled accounts and foreign keys.
+The tests cover time and date rules, PBKDF2 against the RFC 7914 test vector, the vault (the raw
+file reveals no names or hashes, it opens with an active account and with the stored key, and it
+refuses wrong passwords, disabled accounts and foreign keys) and the print report (letterhead,
+role filtering, escaping of user text).
 
 Checked on a Pixel 7 (Android 17): upgrade over the previous version, setup on an empty install,
 import of the demo database, sign-in for every role, coordinator limits, adding accounts and

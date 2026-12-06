@@ -2,7 +2,11 @@ package bd.edu.aub.aub_routine
 
 import android.content.Intent
 import android.net.Uri
+import android.print.PrintAttributes
+import android.print.PrintManager
 import android.provider.OpenableColumns
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
@@ -39,6 +43,9 @@ class MainActivity : FlutterActivity() {
     private var pending: MethodChannel.Result? = null
     private var authorization: CancellableContinuation<String>? = null
     private var progressSink: EventChannel.EventSink? = null
+
+    // The print dialog keeps reading pages from this WebView after print() returns.
+    private var printView: WebView? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -104,6 +111,22 @@ class MainActivity : FlutterActivity() {
                     )
                 }
                 null
+            }
+            "printHtml" -> {
+                val name = call.argument<String>("name")!!
+                val view = WebView(this).also { printView = it }
+                view.webViewClient = object : WebViewClient() {
+                    override fun onPageFinished(page: WebView, url: String?) {
+                        page.webViewClient = WebViewClient() // print once
+                        (getSystemService(PRINT_SERVICE) as PrintManager).print(
+                            name,
+                            page.createPrintDocumentAdapter(name),
+                            PrintAttributes.Builder().setMediaSize(PrintAttributes.MediaSize.ISO_A4).build(),
+                        )
+                    }
+                }
+                view.loadDataWithBaseURL(null, call.argument<String>("html")!!, "text/html", "UTF-8", null)
+                result.success(null)
             }
             else -> result.notImplemented()
         }

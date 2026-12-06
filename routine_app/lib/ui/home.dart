@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../data/models.dart';
+import '../report.dart';
 import '../state.dart';
 import 'manage_page.dart';
 import 'routine_page.dart';
@@ -74,6 +75,19 @@ class _HomeScreenState extends State<HomeScreen> {
               const PopupMenuItem(value: '', child: Text('All departments')),
             for (final entry in state.selectableDepartments)
               PopupMenuItem(value: entry.id, child: Text('${entry.code} · ${entry.name}')),
+          ],
+        ),
+        PopupMenuButton<ReportKind>(
+          tooltip: 'Print',
+          icon: const Icon(Icons.print_outlined),
+          onSelected: (kind) async {
+            final messenger = ScaffoldMessenger.of(context);
+            final error = await state.printReport(kind);
+            if (error != null) messenger.showSnackBar(SnackBar(content: Text(error)));
+          },
+          itemBuilder: (context) => [
+            for (final kind in ReportKind.values)
+              PopupMenuItem(value: kind, child: Text('Print ${kind.label.toLowerCase()}')),
           ],
         ),
         IconButton(

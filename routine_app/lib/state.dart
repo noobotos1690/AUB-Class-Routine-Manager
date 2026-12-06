@@ -9,6 +9,7 @@ import 'data/auth.dart';
 import 'data/database.dart';
 import 'data/models.dart';
 import 'data/vault.dart';
+import 'report.dart';
 
 enum Role { student, teacher, coordinator, admin }
 
@@ -769,6 +770,23 @@ class RoutineState extends ChangeNotifier {
       if (value != null && value > highest) highest = value;
     }
     return '$prefix-${(highest + 1).toString().padLeft(3, '0')}';
+  }
+
+  // -- printing -----------------------------------------------------------------
+
+  /// Opens Android's print dialog (a printer or "Save as PDF") with an A4 report of what
+  /// this user currently sees. Returns an error message, or null.
+  Future<String?> printReport(ReportKind kind) async {
+    try {
+      final logo = await rootBundle.load('assets/aub_logo.png');
+      final html = buildReportHtml(
+          this, kind, base64Encode(logo.buffer.asUint8List()), DateTime.now());
+      await _platform.invokeMethod<void>(
+          'printHtml', <String, Object?>{'html': html, 'name': 'AUB ${kind.label}'});
+      return null;
+    } on PlatformException catch (error) {
+      return error.message ?? 'Printing is not available on this phone.';
+    }
   }
 
   // -- data files (export / import) ------------------------------------------

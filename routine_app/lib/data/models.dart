@@ -2,7 +2,7 @@
 
 const String appName = 'AUB Class Routine Manager';
 const String appShort = 'AUB Routine';
-const String appVersion = '2.1.0';
+const String appVersion = '2.2.0';
 const String university = 'Asian University of Bangladesh';
 const String defaultSemester = 'Fall 2026';
 
