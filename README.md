@@ -109,7 +109,7 @@ Taken on a Pixel 7 with the demo database loaded (dark theme).
   routine or both. Each page starts with the AUB letterhead: logo, phone, email and address, then
   day-by-day class tables and a dated test table. Android's print dialog sends it to any printer
   or saves it as a PDF; no extra library is needed.
-* **Light, dark or system theme**, toggled from the top bar.
+* **Light, dark or system theme**, switched from the More tab.
 
 ---
 
@@ -334,6 +334,10 @@ one replaces the database and restarts the app, a change made after the backup i
 Daily WorkManager job running without UI and uploading (next run 24 hours later). Also checked
 without Drive: no plaintext in the sealed file, unknown accounts refused, `-wal`/`-shm` removed on
 restore, and the schedule cancelled when switched off.
+
+Printing on a Pixel 3 emulator (Android 17) with the demo database: the print dialog opens on ISO
+A4, and "Save as PDF" gives a three-page A4 PDF with the letterhead, every day of the week and the
+test table. The first print after a cold start waits for Android to load WebView.
 
 ---
 

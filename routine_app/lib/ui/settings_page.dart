@@ -61,6 +61,20 @@ class SettingsPage extends StatelessWidget {
             ),
           ),
         ),
+        const SizedBox(height: Insets.lg),
+        SurfaceCard(
+          padding: EdgeInsets.zero,
+          child: ListTile(
+            leading: Icon(switch (state.themeMode) {
+              ThemeMode.light => Icons.light_mode_outlined,
+              ThemeMode.dark => Icons.dark_mode_outlined,
+              _ => Icons.brightness_auto_outlined,
+            }),
+            title: const Text('Theme'),
+            subtitle: Text('${state.themeLabel} (tap to switch)'),
+            onTap: state.cycleTheme,
+          ),
+        ),
         const SizedBox(height: Insets.xl),
         const SectionLabel('Google Drive backup'),
         _BackupCard(state: state, muted: muted, confirm: _confirm),
